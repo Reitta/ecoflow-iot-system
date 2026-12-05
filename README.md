@@ -1,83 +1,97 @@
-# EcoFlow Backend
+# EcoFlow | Monitoreo energético industrial
 
-API REST para registrar telemetría eléctrica de dispositivos IoT, consultar consumo por sensor y detectar sobrecargas y bajo factor de potencia. Usa Java 25, Spring Boot, Spring Data JPA y PostgreSQL.
+EcoFlow convierte lecturas eléctricas de dispositivos IoT en información para operar instalaciones industriales. Detecta sobrecargas, alerta cuando el factor de potencia cae por debajo de **0.90** y estima el costo de la energía y la posible penalidad por bajo factor de potencia. El dashboard permite revisar alertas y tendencias, consultar históricos y exportar mediciones para su análisis.
 
 ## Arquitectura
 
-| Capa | Responsabilidad |
-| --- | --- |
-| `controller` | Expone los endpoints HTTP de métricas y alertas y valida las solicitudes de registro. |
-| `service` | Calcula potencia, energía y costo estimado. Guarda cada medición y sus alertas en una misma transacción. |
-| `repository` | Consulta y guarda datos en PostgreSQL mediante Spring Data JPA. |
-| `model` | Define las entidades persistentes `Metric` y `Alert`. |
-| `dto` | Define la entrada de telemetría y la respuesta del resumen energético. |
-| `config` | Configura la API Key, los orígenes CORS y la documentación OpenAPI. |
+```mermaid
+flowchart LR
+    IoT["Simulador Python / ESP32"] -->|"POST /api/metrics · X-API-Key"| API["API REST · Spring Boot 3.5.16 · Java 25"]
+    API -->|"Mediciones, dispositivos y alertas"| DB[("PostgreSQL 17")]
+    API -->|"Encadena cada alerta"| Audit["Auditoría blockchain · SHA-256"]
+    Audit -->|"Bloques y cabecera de la cadena"| DB
+    DB -->|"Datos persistidos"| API
+    API -->|"Consultas REST · refresco cada 5 s"| Web["Dashboard web · monitoreo en vivo"]
+```
 
-## Cálculos eléctricos
+La API separa los controladores HTTP, los servicios de negocio, los repositorios Spring Data JPA y los modelos persistentes. La ingesta guarda la medición, sus alertas y sus bloques de auditoría en una sola transacción. La cadena reside en PostgreSQL y vincula cada bloque con el hash del anterior. Al consultarla, el backend recalcula los hashes y comprueba los índices, los enlaces y la cabecera almacenada.
 
-- **Potencia aparente (VA)**. `S = V_RMS × I_RMS`, con voltaje en voltios y corriente en amperios.
-- **Potencia activa (W) y factor de potencia**. Si se envía `activePower`, se usa como potencia activa y se calcula `FP = P / S`. Si se envía solo `powerFactor`, se calcula `P = S × FP`. Si ambos campos se omiten, se usa la potencia aparente redondeada a dos decimales como estimación de potencia activa y el factor queda sin determinar.
-- **Alertas**. Un factor conocido estrictamente menor que `0.9` genera una alerta. Una potencia activa superior a `1200 W` genera una alerta de sobrecarga con la configuración por defecto. Por ejemplo, a `220 V` y `5 A`, registrar `880 W` da `1100 VA` y un factor de `0.8`.
-- **Energía (kWh)**. El resumen ordena las lecturas del dispositivo y aplica la regla del trapecio a cada par consecutivo. Calcula la potencia media del intervalo, la multiplica por su duración en horas y divide la suma entre 1000. Dos lecturas de `880 W` separadas por 30 minutos aportan `0.44 kWh`. Con menos de dos lecturas, la energía calculada es cero.
-- **Costo estimado**. Se multiplica la energía en kWh por la tarifa. La tarifa por defecto es `0.85` por kWh y el resumen admite una tarifa positiva mediante `costPerKwh`.
+### Reglas de cálculo
+
+- La potencia aparente es `S = V RMS × I RMS`, en VA. Si se recibe `activePower` en W, se usa para calcular el consumo y tiene prioridad para determinar el factor de potencia mediante `FP = P / S`. Si solo se recibe `powerFactor`, se calcula `P = S × FP`. Si se omiten ambos, la potencia aparente redondeada a dos decimales estima la potencia activa y el factor queda indeterminado.
+- Un factor inferior a `0.90` genera una alerta. Una potencia activa superior a `1200 W` genera una alerta de sobrecarga con el umbral predeterminado. Por ejemplo, `220 V`, `5 A` y `880 W` equivalen a `1100 VA` y un factor de `0.80`.
+- El consumo en kWh se obtiene integrando la potencia activa entre lecturas consecutivas del mismo dispositivo mediante la regla del trapecio. Dos lecturas de `880 W` separadas por 30 minutos aportan `0.44 kWh`. Con una sola lectura, el consumo integrado es cero.
+- El resumen por dispositivo aplica una tarifa predeterminada de `0.85` por kWh y admite `costPerKwh`. El módulo de costos calcula por separado el costo base y la penalidad estimada por exceso de energía aparente, con tarifas configurables en PEN.
+
+## API REST
+
+La API local escucha en el puerto `8080`. Las operaciones protegidas requieren `X-API-Key` con el valor de `METRICS_API_KEY`. Una clave incorrecta o ausente devuelve `401 Unauthorized`. La ingesta válida devuelve `201 Created` y los datos inválidos devuelven `400 Bad Request`.
+
+| Método | Ruta | Acceso | Operación |
+| --- | --- | --- | --- |
+| GET | `/api/metrics` | Público | Lista las mediciones. |
+| POST | `/api/metrics` | API Key | Registra telemetría con `deviceId`, `voltage` e `current`, y opcionalmente `activePower` y `powerFactor`. |
+| GET | `/api/metrics/history` | Público | Consulta el histórico con filtros `deviceId`, `sector`, `from` y `to`. |
+| GET | `/api/metrics/charts` | Público | Consulta lecturas recientes y potencia por sector. Admite `deviceId` y `sector`. |
+| GET | `/api/metrics/device/{deviceId}` | Público | Consulta lecturas de un dispositivo. Admite `start` y `end`. |
+| GET | `/api/metrics/device/{deviceId}/summary` | Público | Resume consumo y costo estimado. Admite `start`, `end` y `costPerKwh`. |
+| GET | `/api/alerts` | Público | Lista las alertas. |
+| GET | `/api/alerts/device/{deviceId}` | Público | Lista las alertas de un dispositivo. |
+| PATCH | `/api/alerts/{id}/acknowledge` | API Key | Marca una alerta como atendida. |
+| GET | `/api/devices` | Público | Lista los dispositivos registrados. |
+| POST | `/api/devices` | API Key | Registra un dispositivo. |
+| PATCH | `/api/devices/{id}/status` | API Key | Actualiza el estado de un dispositivo. |
+| GET | `/api/costs/summary` | Público | Resume consumo, costo base y penalidad estimada. Admite `deviceId` y `sector`. |
+| GET | `/api/reports/export.csv` | Público | Descarga el histórico filtrado como `ecoflow-metricas.csv`. Admite los mismos filtros que `/api/metrics/history`. |
+| GET | `/api/audit/chain` | Público | Devuelve los bloques con `previousHash` y `blockHash`, y el resultado de la verificación en `valid`. |
+
+Envía las fechas en ISO 8601 sin zona horaria, por ejemplo `2026-12-05T10:00:00`. En las rutas por dispositivo, envía `start` y `end` juntos para aplicar el rango.
 
 ## Ejecución local
 
-1. Instala un JDK 25 y ten PostgreSQL en ejecución. En IntelliJ IDEA, usa el JDK 25 para el proyecto, la importación de Maven y Maven Runner. Selecciona Maven Wrapper y recarga el proyecto Maven para importar el procesador de Lombok desde el POM. Desde la raíz del proyecto, crea la base local con un rol que pueda crear bases de datos. Este comando usa el rol `postgres` y solicita su contraseña.
+### Maven o IntelliJ IDEA
+
+1. Instala el JDK 25 e inicia PostgreSQL 17. Crea la base de datos con un rol que tenga permisos para hacerlo.
 
    ```bash
    psql -h localhost -p 5432 -U postgres -d postgres -c "CREATE DATABASE ecoflow_db;"
    ```
 
-2. Copia [`.env.example`](.env.example) a `.env` con `cp .env.example .env` en Bash o `Copy-Item .env.example .env` en PowerShell. Ajusta los valores para que coincidan con tu instalación. Spring Boot lee `.env` desde el directorio de trabajo.
+2. Desde la raíz, copia [`.env.example`](.env.example) a `.env` con `cp .env.example .env` en Bash o `Copy-Item .env.example .env` en PowerShell. Ajusta `DB_URL`, `DB_USERNAME` y `DB_PASSWORD` a tu instalación. Elige `METRICS_API_KEY` para las escrituras y configura `CORS_ALLOWED_ORIGINS` si accedes desde otro origen. Hibernate administra las tablas.
+3. Ejecuta `mvn spring-boot:run` desde la raíz. Con Maven Wrapper, usa `./mvnw spring-boot:run` en Bash o `.\mvnw.cmd spring-boot:run` en Windows.
+4. Para iniciar desde IntelliJ, abre el `pom.xml` como proyecto Maven, configura JDK 25 para el proyecto y Maven Runner, y recarga Maven para importar Lombok. Ejecuta `EcoflowBackendApplication` con la raíz del repositorio como directorio de trabajo para cargar `.env`.
+5. Abre el [dashboard](http://localhost:8080/) o prueba la API desde [Swagger UI](http://localhost:8080/swagger-ui/index.html). En Swagger, usa **Authorize** antes de probar una operación protegida. El esquema está en [OpenAPI](http://localhost:8080/v3/api-docs).
 
-   | Variable | Uso |
-   | --- | --- |
-   | `DB_URL` | URL JDBC de PostgreSQL. El ejemplo apunta a `jdbc:postgresql://localhost:5432/ecoflow_db`. |
-   | `DB_USERNAME` | Rol de PostgreSQL con permisos para crear y actualizar las tablas que administra Hibernate. |
-   | `DB_PASSWORD` | Contraseña real del rol de PostgreSQL. |
-   | `METRICS_API_KEY` | Clave que los dispositivos deben enviar en `X-API-Key`. |
-   | `CORS_ALLOWED_ORIGINS` | Orígenes de frontend separados por comas. El ejemplo permite los puertos locales 3000 y 5173. |
+### Docker Compose
 
-3. Inicia la aplicación desde la raíz con el Maven Wrapper.
+1. Inicia Docker con Compose v2 y deja libre el puerto `8080`.
+2. Copia `.env.example` a `.env` si aún no existe. Define una `METRICS_API_KEY` no vacía. Compose usa `DB_USERNAME` y `DB_PASSWORD` para configurar ambos servicios, y construye la URL JDBC con el host interno `db` y `POSTGRES_DB` (por defecto, `ecoflow_db`).
+3. Desde la raíz, construye e inicia los servicios.
 
    ```bash
-   ./mvnw spring-boot:run
+   docker compose up --build -d
+   docker compose ps
+   docker compose logs -f app
    ```
 
-   En Windows, ejecuta `.\mvnw.cmd spring-boot:run`. La API usa el puerto `8080`. Puedes explorar [Swagger UI](http://localhost:8080/swagger-ui/index.html) o consultar el [documento OpenAPI](http://localhost:8080/v3/api-docs). En Swagger, usa **Authorize** para introducir la clave antes de registrar una medición.
+4. Cuando la aplicación esté lista, abre el [dashboard](http://localhost:8080/). Para detener los servicios, usa `docker compose down`. Las mediciones quedan en el volumen `ecoflow_pgdata`.
 
-## Ejemplos con curl
+### Simulador IoT y ESP32
 
-Los comandos usan sintaxis Bash. Sustituye `local-dev-key` por el valor de `METRICS_API_KEY` de tu entorno.
-
-### Registrar una medición
+Con el backend iniciado, ejecuta desde la raíz uno de estos comandos con Python 3.
 
 ```bash
-curl -i -X POST 'http://localhost:8080/api/metrics' \
-  -H 'Content-Type: application/json' \
-  -H 'X-API-Key: local-dev-key' \
-  -d '{"deviceId":"SENSOR-01","voltage":220,"current":5,"activePower":880}'
+python iot-simulator/simulator.py
+python iot-simulator/simulator.py --anomaly
+python iot-simulator/simulator.py --anomaly overload
 ```
 
-El registro válido devuelve `201 Created`. Una clave ausente o incorrecta devuelve `401 Unauthorized`. Los datos de entrada inválidos devuelven `400 Bad Request`.
+El simulador envía una lectura cada tres segundos a `http://localhost:8080/api/metrics` y muestra el resultado HTTP. Usa `SIM-01` por defecto y acepta `--device-id` para cambiarlo. `--anomaly` simula un factor de `0.80` y `--anomaly overload` genera lecturas por encima del umbral de sobrecarga predeterminado. Usa `--api-key` o exporta `METRICS_API_KEY` si la clave del backend difiere de `local-dev-key`. Detén el envío con Ctrl+C.
 
-### Consultar métricas y consumo
+Para probar con hardware, configura la red Wi-Fi, la IP del backend y la clave en el sketch. Consulta las instrucciones del [ESP32 y del simulador](iot-simulator/README.md).
 
-```bash
-curl 'http://localhost:8080/api/metrics'
-curl 'http://localhost:8080/api/metrics/device/SENSOR-01'
-curl -G 'http://localhost:8080/api/metrics/device/SENSOR-01/summary' \
-  --data-urlencode 'start=2026-12-01T00:00:00' \
-  --data-urlencode 'end=2026-12-02T00:00:00' \
-  --data-urlencode 'costPerKwh=0.95'
-```
+## Pruebas y demostración
 
-Para filtrar el historial de un dispositivo o su resumen por fecha, envía `start` y `end` juntos como fechas y horas ISO 8601 sin zona horaria. Ajusta el rango para que abarque las mediciones que quieras consultar. Los endpoints de lectura son públicos.
+Ejecuta `mvn test` con el JDK 25. Las pruebas de integración cargan Spring Boot y usan la base PostgreSQL configurada para la aplicación.
 
-### Consultar alertas
-
-```bash
-curl 'http://localhost:8080/api/alerts'
-curl 'http://localhost:8080/api/alerts/device/SENSOR-01'
-```
+El [guion de demostración de dos minutos](DEMO_GUIDE.md) cubre la ingesta de una anomalía, su aparición en el dashboard, la verificación de la cadena y la exportación del CSV.
