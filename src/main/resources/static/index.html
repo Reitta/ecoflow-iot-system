@@ -1,0 +1,886 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EcoFlow Monitor — Sistema de Monitoreo Energético Industrial</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <script src="/app.js" defer></script>
+
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body class="ambient-bg min-h-screen flex flex-col lg:flex-row selection:bg-emerald-500 selection:text-slate-950">
+
+  <!-- OVERLAY MÓVIL PARA SIDEBAR -->
+  <div id="sidebarOverlay" onclick="toggleMobileSidebar(false)" class="fixed inset-0 bg-black/70 z-30 hidden lg:hidden backdrop-blur-xs"></div>
+
+  <!-- SIDEBAR IZQUIERDO -->
+  <aside id="sidebar" class="fixed lg:sticky top-0 left-0 z-40 h-screen w-64 shrink-0 bg-[#060911]/95 border-r border-slate-800/70 flex flex-col justify-between p-4 transition-transform duration-200 -translate-x-full lg:translate-x-0 overflow-y-auto">
+    <div>
+      <!-- Brand Card -->
+      <div class="bg-white rounded-2xl p-3.5 shadow-lg flex flex-col items-center justify-center border border-emerald-100">
+        <!-- SVG Logo EcoFlow -->
+        <svg class="w-36 h-20" viewBox="0 0 220 115" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <!-- Arco verde hoja + enchufe -->
+          <path d="M108 16C84 16 66 34 66 56C66 78 84 94 108 94C123 94 135 87 142 76" stroke="#16a34a" stroke-width="8" stroke-linecap="round"/>
+          <path d="M88 56H135C135 37 123 25 107 25C91 25 79 37 79 56C79 73 91 84 108 84C119 84 128 79 133 72" stroke="#4ade80" stroke-width="5.5" stroke-linecap="round"/>
+          <!-- Hoja superior -->
+          <path d="M111 24C117 11 131 8 139 11C137 22 127 29 111 24Z" fill="#22c55e"/>
+          <!-- Enchufe eléctrico derecho -->
+          <rect x="132" y="42" width="14" height="16" rx="3" transform="rotate(-25 132 42)" fill="#0f172a"/>
+          <path d="M145 38L153 34M149 45L157 41" stroke="#0f172a" stroke-width="3" stroke-linecap="round"/>
+          <!-- Texto ecoflow -->
+          <text x="110" y="109" text-anchor="middle" fill="#0f172a" font-family="Inter, sans-serif" font-weight="800" font-size="25" letter-spacing="-0.5">ecoflow</text>
+        </svg>
+        <div class="flex items-center gap-2 mt-0.5 text-[9px] font-bold tracking-widest text-slate-500 uppercase">
+          <span>Monitorea</span>
+          <span class="text-emerald-500">•</span>
+          <span>Optimiza</span>
+          <span class="text-emerald-500">•</span>
+          <span>Ahorra</span>
+        </div>
+      </div>
+      <p class="text-center text-[11px] font-medium text-slate-400 mt-2.5 mb-4 tracking-wide">
+        Monitor Perú <span class="text-slate-600">|</span> IoT Energy
+      </p>
+
+      <!-- Menú de Navegación -->
+      <nav id="sidebarNav" class="space-y-1">
+        <button data-tab="dashboard" onclick="switchTab('dashboard')" class="nav-item active w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-[13px] font-medium text-slate-300 text-left">
+          <span class="flex items-center gap-2.5"><i data-lucide="layout-dashboard" class="w-4 h-4"></i> Dashboard</span>
+        </button>
+        <button data-tab="us013" onclick="switchTab('us013')" class="nav-item w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-[13px] font-medium text-slate-300 text-left">
+          <span class="flex items-center gap-2.5"><i data-lucide="zap" class="w-4 h-4"></i> US-013 Carga Activa</span>
+        </button>
+        <button data-tab="us001" onclick="switchTab('us001')" class="nav-item w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-[13px] font-medium text-slate-300 text-left">
+          <span class="flex items-center gap-2.5"><i data-lucide="cpu" class="w-4 h-4"></i> US-001 Lectura IoT</span>
+        </button>
+        <button data-tab="us002" onclick="switchTab('us002')" class="nav-item w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-[13px] font-medium text-slate-300 text-left">
+          <span class="flex items-center gap-2.5"><i data-lucide="alert-triangle" class="w-4 h-4"></i> US-002 Anomalías</span>
+          <span id="navAnomalyBadge" class="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/30">2</span>
+        </button>
+        <button data-tab="us006" onclick="switchTab('us006')" class="nav-item w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-[13px] font-medium text-slate-300 text-left">
+          <span class="flex items-center gap-2.5"><i data-lucide="wallet" class="w-4 h-4"></i> US-006 Costos</span>
+        </button>
+        <button data-tab="us008" onclick="switchTab('us008')" class="nav-item w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-[13px] font-medium text-slate-300 text-left">
+          <span class="flex items-center gap-2.5"><i data-lucide="gauge" class="w-4 h-4"></i> US-008 Factor Potencia</span>
+        </button>
+        <button data-tab="historico" onclick="switchTab('historico')" class="nav-item w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-[13px] font-medium text-slate-300 text-left">
+          <span class="flex items-center gap-2.5"><i data-lucide="history" class="w-4 h-4"></i> Histórico</span>
+        </button>
+        <button data-tab="reportes" onclick="switchTab('reportes')" class="nav-item w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-[13px] font-medium text-slate-300 text-left">
+          <span class="flex items-center gap-2.5"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Reportes</span>
+        </button>
+        <button data-tab="sprint1" onclick="switchTab('sprint1')" class="nav-item w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-[13px] font-medium text-slate-300 text-left">
+          <span class="flex items-center gap-2.5"><i data-lucide="kanban" class="w-4 h-4"></i> Sprint 1</span>
+        </button>
+        <button data-tab="configuracion" onclick="switchTab('configuracion')" class="nav-item w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-[13px] font-medium text-slate-300 text-left">
+          <span class="flex items-center gap-2.5"><i data-lucide="settings" class="w-4 h-4"></i> Configuración</span>
+        </button>
+      </nav>
+    </div>
+
+    <!-- Footer Cumplimiento Sprint 1 -->
+    <div class="mt-5 rounded-2xl p-3.5 bg-emerald-950/35 border border-emerald-500/25">
+      <div class="flex items-center justify-between text-[11px] font-medium text-emerald-300/90">
+        <span>Cumplimiento Sprint 1</span>
+        <span class="font-mono font-bold text-emerald-400">100%</span>
+      </div>
+      <div class="text-lg font-extrabold text-white mt-0.5">5/5 HUs</div>
+      <p class="text-[10px] text-slate-400 mt-1 leading-relaxed">
+        US-013, US-001, US-002, US-006, US-008
+      </p>
+      <div class="w-full h-1.5 bg-slate-800 rounded-full mt-2.5 overflow-hidden">
+        <div class="h-full bg-gradient-to-r from-emerald-400 to-teal-300 rounded-full w-full"></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- CONTENIDO PRINCIPAL -->
+  <div class="flex-1 flex flex-col min-w-0 p-4 sm:p-6 lg:p-7 gap-5">
+
+    <!-- TOP HEADER BAR -->
+    <header class="glass-card rounded-2xl px-4 sm:px-6 py-4 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+      <div class="flex items-center gap-3.5">
+        <!-- Botón hamburguesa móvil -->
+        <button onclick="toggleMobileSidebar(true)" class="lg:hidden p-2.5 rounded-xl bg-slate-800/80 border border-slate-700 text-slate-200 hover:bg-slate-700">
+          <i data-lucide="menu" class="w-5 h-5"></i>
+        </button>
+
+        <!-- Mini logo en header -->
+        <div class="hidden sm:flex w-12 h-12 rounded-xl bg-white items-center justify-center shrink-0 shadow-md">
+          <svg class="w-10 h-10" viewBox="0 0 100 100" fill="none">
+            <path d="M52 16C34 16 20 30 20 48C20 66 34 80 52 80C65 80 75 73 80 63" stroke="#16a34a" stroke-width="8" stroke-linecap="round"/>
+            <path d="M36 48H72C72 34 62 24 50 24C38 24 28 34 28 48C28 61 38 71 51 71" stroke="#4ade80" stroke-width="5.5" stroke-linecap="round"/>
+            <path d="M55 22C60 12 71 10 77 12C75 21 67 26 55 22Z" fill="#22c55e"/>
+            <rect x="70" y="38" width="11" height="13" rx="2" transform="rotate(-25 70 38)" fill="#0f172a"/>
+          </svg>
+        </div>
+
+        <div>
+          <div class="flex items-center gap-2 text-xs text-slate-400 font-medium">
+            <span>EcoFlow Monitor — Demo interactiva</span>
+            <span id="backendStatusBadge" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Simulación Local
+            </span>
+          </div>
+          <h1 id="headerTitle" class="text-xl sm:text-2xl font-extrabold text-white tracking-tight mt-0.5">
+            Dashboard principal
+          </h1>
+          <p class="text-xs sm:text-[13px] text-slate-400 mt-0.5">
+            Sistema de monitoreo y optimización del consumo eléctrico para industrias peruanas.
+          </p>
+        </div>
+      </div>
+
+      <!-- Status Pills & Live Toggle -->
+      <div class="flex flex-wrap items-center gap-2.5">
+        <!-- Toggle Simulación en Vivo -->
+        <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900/90 border border-slate-700/80 cursor-pointer select-none hover:border-emerald-500/40 transition">
+          <input id="liveSimToggle" type="checkbox" checked onchange="toggleLiveSimulation(this.checked)" class="sr-only peer" />
+          <div class="relative w-8 h-4 bg-slate-700 rounded-full peer peer-checked:bg-emerald-500 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:after:translate-x-4"></div>
+          <span class="text-xs font-medium text-slate-300">Telemetría IoT</span>
+        </label>
+
+        <!-- Planta Lima -->
+        <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-950/60 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
+          <span class="relative flex h-2 w-2">
+            <span class="live-dot absolute inline-flex h-full w-full rounded-full bg-emerald-400"></span>
+            <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-400"></span>
+          </span>
+          Planta Lima, Perú
+        </div>
+
+        <!-- Alertas activas -->
+        <button onclick="switchTab('us002')" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-rose-950/60 hover:bg-rose-900/60 border border-rose-500/35 text-rose-300 text-xs font-semibold transition cursor-pointer">
+          <i data-lucide="bell-ring" class="w-3.5 h-3.5 text-rose-400"></i>
+          <span id="headerAlertCount">3 alertas activas</span>
+        </button>
+
+        <!-- Reloj digital -->
+        <div id="liveClock" class="px-3.5 py-1.5 rounded-full bg-slate-900/90 border border-slate-700/80 text-slate-200 font-mono text-xs font-semibold">
+          12:41 p. m.
+        </div>
+      </div>
+    </header>
+
+    <!-- ALERTA DINÁMICA BANNER (cuando FP < 0.90 o sobredemanda) -->
+    <div id="criticalBanner" class="hidden rounded-2xl px-4 py-3 bg-rose-950/80 border border-rose-500/50 flex items-center justify-between gap-3 shadow-lg">
+      <div class="flex items-center gap-3">
+        <div class="p-2 rounded-xl bg-rose-500/20 text-rose-400">
+          <i data-lucide="octagon-alert" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <p id="criticalBannerTitle" class="text-sm font-bold text-rose-200">Alerta Crítica Detectada</p>
+          <p id="criticalBannerDesc" class="text-xs text-rose-300/90">El factor de potencia ha caído por debajo del umbral crítico (0.90).</p>
+        </div>
+      </div>
+      <button onclick="document.getElementById('criticalBanner').classList.add('hidden')" class="text-xs px-3 py-1.5 rounded-lg bg-rose-900/70 hover:bg-rose-800 text-rose-100 font-medium">
+        Entendido
+      </button>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- VISTA 1: DASHBOARD PRINCIPAL                                          -->
+    <!-- ===================================================================== -->
+    <section id="view-dashboard" class="view-section space-y-5">
+      <!-- 5 KPI Cards -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        <!-- KPI 1 -->
+        <div onclick="switchTab('us013')" class="glass-card glass-card-hover rounded-2xl p-4 sm:p-5 cursor-pointer">
+          <div class="flex items-center justify-between text-xs font-medium text-slate-400">
+            <span>Carga activa total</span>
+            <i data-lucide="zap" class="w-4 h-4 text-emerald-400"></i>
+          </div>
+          <div id="dash-kpi-load" class="text-2xl sm:text-3xl font-extrabold text-white font-mono mt-2">760 kW</div>
+          <div class="text-xs font-semibold text-emerald-400 mt-1.5">US-013 Dashboard</div>
+        </div>
+
+        <!-- KPI 2 -->
+        <div onclick="switchTab('us001')" class="glass-card glass-card-hover rounded-2xl p-4 sm:p-5 cursor-pointer">
+          <div class="flex items-center justify-between text-xs font-medium text-slate-400">
+            <span>Lectura IoT</span>
+            <i data-lucide="radio" class="w-4 h-4 text-emerald-400"></i>
+          </div>
+          <div id="dash-kpi-iot" class="text-2xl sm:text-3xl font-extrabold text-white font-mono mt-2">48/50</div>
+          <div class="text-xs font-semibold text-emerald-400 mt-1.5">US-001 en tiempo real</div>
+        </div>
+
+        <!-- KPI 3 -->
+        <div onclick="switchTab('us002')" class="glass-card glass-card-hover rounded-2xl p-4 sm:p-5 cursor-pointer">
+          <div class="flex items-center justify-between text-xs font-medium text-slate-400">
+            <span>Anomalías de fase</span>
+            <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-400"></i>
+          </div>
+          <div id="dash-kpi-anomalies" class="text-2xl sm:text-3xl font-extrabold text-white font-mono mt-2">2</div>
+          <div class="text-xs font-semibold text-amber-400 mt-1.5">US-002 atención requerida</div>
+        </div>
+
+        <!-- KPI 4 -->
+        <div onclick="switchTab('us006')" class="glass-card glass-card-hover rounded-2xl p-4 sm:p-5 cursor-pointer">
+          <div class="flex items-center justify-between text-xs font-medium text-slate-400">
+            <span>Ahorro estimado</span>
+            <i data-lucide="piggy-bank" class="w-4 h-4 text-emerald-400"></i>
+          </div>
+          <div id="dash-kpi-savings" class="text-2xl sm:text-3xl font-extrabold text-white font-mono mt-2">S/ 4,000</div>
+          <div class="text-xs font-semibold text-emerald-400 mt-1.5">US-006 prevención</div>
+        </div>
+
+        <!-- KPI 5 -->
+        <div onclick="switchTab('us008')" class="glass-card glass-card-hover rounded-2xl p-4 sm:p-5 cursor-pointer sm:col-span-2 lg:col-span-1">
+          <div class="flex items-center justify-between text-xs font-medium text-slate-400">
+            <span>Factor potencia</span>
+            <i data-lucide="gauge" class="w-4 h-4 text-amber-400"></i>
+          </div>
+          <div id="dash-kpi-pf" class="text-2xl sm:text-3xl font-extrabold text-white font-mono mt-2">0.91</div>
+          <div id="dash-kpi-pf-sub" class="text-xs font-semibold text-amber-400 mt-1.5">US-008 bajo umbral</div>
+        </div>
+      </div>
+
+      <!-- Main Charts Row -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <!-- Area Chart: US-013 Dashboard de Carga Activa -->
+        <div class="glass-card rounded-2xl p-5 lg:col-span-8 flex flex-col justify-between">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+            <div>
+              <h2 class="text-base sm:text-lg font-bold text-white">US-013 Dashboard de Carga Activa</h2>
+              <p class="text-xs text-slate-400">Potencia activa monitoreada por hora (Planta Principal).</p>
+            </div>
+            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs font-semibold text-emerald-300 self-start">
+              <span class="w-3 h-2 bg-emerald-400 rounded-xs inline-block"></span> kW activos
+            </div>
+          </div>
+          <div class="relative w-full h-64 sm:h-72">
+            <canvas id="dashboardLoadChart"></canvas>
+          </div>
+        </div>
+
+        <!-- Donut Chart: Distribución por sectores -->
+        <div class="glass-card rounded-2xl p-5 lg:col-span-4 flex flex-col justify-between">
+          <div>
+            <h2 class="text-base sm:text-lg font-bold text-white">Distribución por sectores</h2>
+            <p class="text-xs text-slate-400">Participación del consumo actual.</p>
+          </div>
+          <div class="relative w-full h-48 sm:h-52 my-2 flex items-center justify-center">
+            <canvas id="sectorDonutChart"></canvas>
+            <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+              <span class="text-[11px] text-slate-400">Total</span>
+              <span id="donutTotalLabel" class="text-base font-extrabold text-white font-mono">760 kW</span>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs pt-2 border-t border-slate-800/80">
+            <div class="flex items-center justify-between">
+              <span class="flex items-center gap-1.5 text-slate-300"><span class="w-2.5 h-2.5 rounded-xs bg-emerald-400"></span>Producción</span>
+              <span class="font-mono font-semibold text-slate-200">42%</span>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="flex items-center gap-1.5 text-slate-300"><span class="w-2.5 h-2.5 rounded-xs bg-sky-400"></span>Servidores</span>
+              <span class="font-mono font-semibold text-slate-200">22%</span>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="flex items-center gap-1.5 text-slate-300"><span class="w-2.5 h-2.5 rounded-xs bg-violet-400"></span>Climatización</span>
+              <span class="font-mono font-semibold text-slate-200">18%</span>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="flex items-center gap-1.5 text-slate-300"><span class="w-2.5 h-2.5 rounded-xs bg-amber-400"></span>Iluminación</span>
+              <span class="font-mono font-semibold text-slate-200">11%</span>
+            </div>
+            <div class="flex items-center justify-between col-span-2">
+              <span class="flex items-center gap-1.5 text-slate-300"><span class="w-2.5 h-2.5 rounded-xs bg-rose-400"></span>Otros auxiliares</span>
+              <span class="font-mono font-semibold text-slate-200">7%</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Row: Sprint 1 HUs Cards -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        <button onclick="switchTab('us013')" class="glass-card glass-card-hover rounded-2xl p-4 text-left flex flex-col justify-between">
+          <div>
+            <span class="text-xs font-bold text-emerald-400 font-mono">US-013</span>
+            <h3 class="text-sm font-bold text-white mt-1">Dashboard de Carga Activa</h3>
+          </div>
+          <span class="inline-flex items-center gap-1 text-xs font-medium text-emerald-300 mt-3">
+            <i data-lucide="check-circle-2" class="w-3.5 h-3.5 text-emerald-400"></i> Cumple
+          </span>
+        </button>
+
+        <button onclick="switchTab('us001')" class="glass-card glass-card-hover rounded-2xl p-4 text-left flex flex-col justify-between">
+          <div>
+            <span class="text-xs font-bold text-emerald-400 font-mono">US-001</span>
+            <h3 class="text-sm font-bold text-white mt-1">Lectura IoT en Tiempo Real</h3>
+          </div>
+          <span class="inline-flex items-center gap-1 text-xs font-medium text-emerald-300 mt-3">
+            <i data-lucide="check-circle-2" class="w-3.5 h-3.5 text-emerald-400"></i> Cumple
+          </span>
+        </button>
+
+        <button onclick="switchTab('us002')" class="glass-card glass-card-hover rounded-2xl p-4 text-left flex flex-col justify-between">
+          <div>
+            <span class="text-xs font-bold text-emerald-400 font-mono">US-002</span>
+            <h3 class="text-sm font-bold text-white mt-1">Detección de Anomalías de Fase</h3>
+          </div>
+          <span class="inline-flex items-center gap-1 text-xs font-medium text-emerald-300 mt-3">
+            <i data-lucide="check-circle-2" class="w-3.5 h-3.5 text-emerald-400"></i> Cumple
+          </span>
+        </button>
+
+        <button onclick="switchTab('us006')" class="glass-card glass-card-hover rounded-2xl p-4 text-left flex flex-col justify-between">
+          <div>
+            <span class="text-xs font-bold text-emerald-400 font-mono">US-006</span>
+            <h3 class="text-sm font-bold text-white mt-1">Prevención de Costos Energéticos</h3>
+          </div>
+          <span class="inline-flex items-center gap-1 text-xs font-medium text-emerald-300 mt-3">
+            <i data-lucide="check-circle-2" class="w-3.5 h-3.5 text-emerald-400"></i> Cumple
+          </span>
+        </button>
+
+        <button onclick="switchTab('us008')" class="glass-card glass-card-hover rounded-2xl p-4 text-left flex flex-col justify-between sm:col-span-2 lg:col-span-1">
+          <div>
+            <span class="text-xs font-bold text-emerald-400 font-mono">US-008</span>
+            <h3 class="text-sm font-bold text-white mt-1">Monitor de Factor de Potencia</h3>
+          </div>
+          <span class="inline-flex items-center gap-1 text-xs font-medium text-emerald-300 mt-3">
+            <i data-lucide="check-circle-2" class="w-3.5 h-3.5 text-emerald-400"></i> Cumple
+          </span>
+        </button>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- VISTA 2: US-013 CARGA ACTIVA                                          -->
+    <!-- ===================================================================== -->
+    <section id="view-us013" class="view-section hidden space-y-5">
+      <div class="glass-card rounded-2xl p-5 sm:p-6 space-y-5">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <h2 class="text-lg sm:text-xl font-bold text-white">US-013 Dashboard de Carga Activa</h2>
+            <p class="text-xs sm:text-sm text-slate-400 mt-0.5">
+              Visualiza la potencia activa de la planta, identifica picos de demanda y apoya decisiones rápidas para evitar sobreconsumo.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2.5">
+            <button id="btnLoadShedding" onclick="triggerLoadShedding()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold shadow-lg shadow-emerald-500/20 transition cursor-pointer">
+              <i data-lucide="sliders" class="w-4 h-4"></i>
+              <span id="btnLoadSheddingText">Simular Deslastre de Carga (-120 kW)</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 3 KPI Cards -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="rounded-2xl p-4 sm:p-5 bg-slate-900/75 border border-slate-800">
+            <span class="text-xs text-slate-400 font-medium">Demanda actual</span>
+            <div id="us013-demand" class="text-3xl font-extrabold text-emerald-400 font-mono mt-1.5">760 kW</div>
+            <span class="text-[11px] text-slate-500 mt-1 block">Lectura consolidada subestación 1</span>
+          </div>
+
+          <div class="rounded-2xl p-4 sm:p-5 bg-slate-900/75 border border-slate-800">
+            <div class="flex items-center justify-between">
+              <span class="text-xs text-slate-400 font-medium">Límite contratado</span>
+              <span class="text-[10px] text-slate-500 uppercase font-semibold">Editable</span>
+            </div>
+            <div class="flex items-baseline gap-2 mt-1.5">
+              <input id="contractLimitInput" type="number" value="800" min="500" max="1500" step="10" onchange="updateContractLimit(this.value)" class="w-28 bg-slate-950/90 border border-slate-700 rounded-lg px-2.5 py-1 text-2xl font-extrabold text-white font-mono focus:outline-none focus:border-emerald-400" />
+              <span class="text-xl font-bold text-slate-300 font-mono">kW</span>
+            </div>
+            <span class="text-[11px] text-slate-500 mt-1 block">Potencia máxima contratada Osinergmin</span>
+          </div>
+
+          <div class="rounded-2xl p-4 sm:p-5 bg-slate-900/75 border border-slate-800">
+            <span class="text-xs text-slate-400 font-medium">Uso actual</span>
+            <div id="us013-usage" class="text-3xl font-extrabold text-rose-400 font-mono mt-1.5">95%</div>
+            <span id="us013-usage-note" class="text-[11px] text-rose-300/80 mt-1 block">Umbral preventivo &ge; 90% superado</span>
+          </div>
+        </div>
+
+        <!-- Gráfico 00:00 a 21:00 con línea de límite contratado -->
+        <div class="pt-2">
+          <div class="flex items-center justify-center gap-6 text-xs mb-3">
+            <span class="flex items-center gap-2 text-slate-300">
+              <span class="w-6 h-2.5 rounded-xs bg-emerald-500/30 border border-emerald-400 inline-block"></span> Carga Activa kW
+            </span>
+            <span class="flex items-center gap-2 text-slate-300">
+              <span class="w-6 h-0.5 border-t-2 border-dashed border-rose-400 inline-block"></span> Límite contratado
+            </span>
+          </div>
+          <div class="relative w-full h-72 sm:h-80">
+            <canvas id="us013Chart"></canvas>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- VISTA 3: US-001 LECTURA IOT EN TIEMPO REAL                            -->
+    <!-- ===================================================================== -->
+    <section id="view-us001" class="view-section hidden space-y-5">
+      <div class="glass-card rounded-2xl p-5 sm:p-6 space-y-5">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div>
+            <h2 class="text-lg sm:text-xl font-bold text-white">US-001 Lectura IoT en Tiempo Real</h2>
+            <p class="text-xs sm:text-sm text-slate-400 mt-0.5">
+              Simula sensores conectados a tableros eléctricos. La información permite monitorear voltaje, corriente y frecuencia.
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2.5">
+            <div class="relative">
+              <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+              <input id="sensorSearchInput" type="text" oninput="renderSensorsTable()" placeholder="Filtrar sensor o circuito..." class="pl-9 pr-3 py-2 rounded-xl bg-slate-900/90 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400" />
+            </div>
+            <button onclick="simulateNewIoTReading(this)" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition cursor-pointer">
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Simular POST /api/metrics
+            </button>
+          </div>
+        </div>
+
+        <!-- Tabla Responsiva de Sensores -->
+        <div class="overflow-x-auto rounded-xl border border-slate-800/80">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-900/90 border-b border-slate-800 text-xs font-bold text-slate-300 uppercase tracking-wider">
+                <th class="py-3.5 px-4">Sensor</th>
+                <th class="py-3.5 px-4">Circuito</th>
+                <th class="py-3.5 px-4">Voltaje</th>
+                <th class="py-3.5 px-4">Amperaje</th>
+                <th class="py-3.5 px-4">Frecuencia</th>
+                <th class="py-3.5 px-4">Última lectura</th>
+                <th class="py-3.5 px-4">Estado</th>
+              </tr>
+            </thead>
+            <tbody id="sensorsTableBody" class="divide-y divide-slate-800/70 text-xs sm:text-sm">
+              <!-- Rellenado por JS -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- VISTA 4: US-002 DETECCIÓN DE ANOMALÍAS DE FASE                        -->
+    <!-- ===================================================================== -->
+    <section id="view-us002" class="view-section hidden space-y-5">
+      <div class="glass-card rounded-2xl p-5 sm:p-6 space-y-5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-lg sm:text-xl font-bold text-white">US-002 Detección de Anomalías de Fase</h2>
+            <p class="text-xs sm:text-sm text-slate-400 mt-0.5">
+              Permite detectar desequilibrios entre fases L1, L2 y L3 para evitar daños en equipos críticos.
+            </p>
+          </div>
+          <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-900 border border-slate-700 text-xs text-slate-300 font-mono">
+            Umbral IEEE Std 1159: &le; 5.0%
+          </span>
+        </div>
+
+        <!-- 3 Tarjetas de Desequilibrio de Fase -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <!-- L1 - L2 -->
+          <div class="rounded-2xl p-5 bg-slate-900/75 border border-slate-800">
+            <span class="text-xs font-semibold text-slate-400">L1 - L2</span>
+            <div id="phase-l1l2" class="text-3xl sm:text-4xl font-extrabold text-emerald-400 font-mono mt-2">2.5%</div>
+            <span id="phase-l1l2-status" class="text-xs text-slate-400 mt-1.5 block">Normal</span>
+          </div>
+
+          <!-- L2 - L3 (Alerta) -->
+          <div id="phase-l2l3-card" class="rounded-2xl p-5 bg-amber-950/15 border border-amber-500/45 shadow-lg shadow-amber-500/5">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold text-slate-300">L2 - L3</span>
+              <span id="phase-l2l3-pill" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">Desviación crítica</span>
+            </div>
+            <div id="phase-l2l3" class="text-3xl sm:text-4xl font-extrabold text-amber-400 font-mono mt-2">12.5%</div>
+            <span id="phase-l2l3-status" class="text-xs text-amber-300/90 mt-1.5 block">Atención requerida</span>
+          </div>
+
+          <!-- L3 - L1 -->
+          <div class="rounded-2xl p-5 bg-slate-900/75 border border-slate-800">
+            <span class="text-xs font-semibold text-slate-400">L3 - L1</span>
+            <div id="phase-l3l1" class="text-3xl sm:text-4xl font-extrabold text-emerald-400 font-mono mt-2">3.1%</div>
+            <span id="phase-l3l1-status" class="text-xs text-slate-400 mt-1.5 block">Normal</span>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3 pt-1">
+          <button onclick="openInterventionModal()" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs sm:text-sm font-bold shadow-lg shadow-orange-600/25 transition cursor-pointer">
+            <i data-lucide="wrench" class="w-4 h-4"></i> Registrar intervención
+          </button>
+          <button onclick="simulatePhaseSpike()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition cursor-pointer">
+            <i data-lucide="activity" class="w-4 h-4 text-amber-400"></i> Simular nueva anomalía L2-L3
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- VISTA 5: US-006 PREVENCIÓN DE COSTOS ENERGÉTICOS                      -->
+    <!-- ===================================================================== -->
+    <section id="view-us006" class="view-section hidden space-y-5">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <!-- Card Izquierda: Cálculo financiero -->
+        <div class="glass-card rounded-2xl p-5 sm:p-6 lg:col-span-7 flex flex-col justify-between space-y-5">
+          <div>
+            <h2 class="text-lg sm:text-xl font-bold text-white">US-006 Prevención de Costos Energéticos</h2>
+            <p class="text-xs sm:text-sm text-slate-400 mt-0.5">
+              Calcula penalidades proyectadas y ahorro potencial para la realidad operativa en Perú (Horas Punta 18:00 - 23:00).
+            </p>
+          </div>
+
+          <div class="divide-y divide-slate-800/90 border-y border-slate-800/90">
+            <div class="py-4 flex items-center justify-between gap-4">
+              <span class="text-xs sm:text-sm text-slate-300">Penalidad proyectada sin EcoFlow</span>
+              <span id="cost-without" class="text-base sm:text-lg font-extrabold text-rose-400 font-mono">S/ 5,248.50</span>
+            </div>
+            <div class="py-4 flex items-center justify-between gap-4">
+              <span class="text-xs sm:text-sm text-slate-300">Penalidad proyectada con EcoFlow</span>
+              <span id="cost-with" class="text-base sm:text-lg font-extrabold text-amber-400 font-mono">S/ 1,248.50</span>
+            </div>
+            <div class="py-4 flex items-center justify-between gap-4">
+              <span class="text-xs sm:text-sm font-semibold text-white">Ahorro estimado mensual</span>
+              <span id="cost-savings" class="text-lg sm:text-xl font-extrabold text-emerald-400 font-mono">S/ 4,000.00</span>
+            </div>
+          </div>
+
+          <!-- Simulador de reducción en hora punta -->
+          <div class="rounded-xl p-4 bg-slate-900/75 border border-slate-800 space-y-2">
+            <div class="flex items-center justify-between text-xs">
+              <span class="text-slate-300 font-medium">Simulador de recorte en Hora Punta (kW optimizados)</span>
+              <span id="peakReductionLabel" class="font-mono font-bold text-emerald-400">80 kW</span>
+            </div>
+            <input type="range" min="20" max="150" value="80" oninput="recalculateCosts(this.value)" class="w-full accent-emerald-400 cursor-pointer" />
+          </div>
+        </div>
+
+        <!-- Card Derecha: Recomendaciones accionables -->
+        <div class="glass-card rounded-2xl p-5 sm:p-6 lg:col-span-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <h3 class="text-lg font-bold text-white">Recomendaciones</h3>
+            <span id="recProgressBadge" class="text-xs font-mono font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-0.5 rounded-full">4/4 activas</span>
+          </div>
+          <p class="text-xs text-slate-400">Marca o desmarca las acciones operativas aplicadas en planta:</p>
+
+          <div class="space-y-3 pt-1">
+            <label class="flex items-start gap-3 p-3 rounded-xl bg-slate-900/70 border border-slate-800 hover:border-emerald-500/40 cursor-pointer transition">
+              <input type="checkbox" checked onchange="updateRecCounter()" class="rec-check mt-0.5 w-4 h-4 rounded accent-emerald-500" />
+              <span class="text-xs sm:text-sm text-slate-200">Reducir cargas no críticas en horas punta (18:00 a 23:00).</span>
+            </label>
+
+            <label class="flex items-start gap-3 p-3 rounded-xl bg-slate-900/70 border border-slate-800 hover:border-emerald-500/40 cursor-pointer transition">
+              <input type="checkbox" checked onchange="updateRecCounter()" class="rec-check mt-0.5 w-4 h-4 rounded accent-emerald-500" />
+              <span class="text-xs sm:text-sm text-slate-200">Revisar banco de capacitores por bajo factor de potencia.</span>
+            </label>
+
+            <label class="flex items-start gap-3 p-3 rounded-xl bg-slate-900/70 border border-slate-800 hover:border-emerald-500/40 cursor-pointer transition">
+              <input type="checkbox" checked onchange="updateRecCounter()" class="rec-check mt-0.5 w-4 h-4 rounded accent-emerald-500" />
+              <span class="text-xs sm:text-sm text-slate-200">Programar mantenimiento preventivo en compresores.</span>
+            </label>
+
+            <label class="flex items-start gap-3 p-3 rounded-xl bg-slate-900/70 border border-slate-800 hover:border-emerald-500/40 cursor-pointer transition">
+              <input type="checkbox" checked onchange="updateRecCounter()" class="rec-check mt-0.5 w-4 h-4 rounded accent-emerald-500" />
+              <span class="text-xs sm:text-sm text-slate-200">Validar límite contratado según demanda real mensual.</span>
+            </label>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- VISTA 6: US-008 MONITOR DE FACTOR DE POTENCIA                         -->
+    <!-- ===================================================================== -->
+    <section id="view-us008" class="view-section hidden space-y-5">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <!-- Card Izquierda: Indicador central + pruebas de umbral backend -->
+        <div class="glass-card rounded-2xl p-5 sm:p-6 lg:col-span-5 flex flex-col justify-between space-y-5">
+          <div>
+            <h2 class="text-lg sm:text-xl font-bold text-white">US-008 Monitor de Factor de Potencia</h2>
+            <p class="text-xs sm:text-sm text-slate-400 mt-0.5">
+              Control del factor de potencia para evitar penalidades por energía reactiva.
+            </p>
+          </div>
+
+          <div class="my-auto py-6 flex flex-col items-center justify-center text-center rounded-2xl bg-slate-900/60 border border-slate-800/90">
+            <div id="pf-giant-value" class="text-6xl font-extrabold text-amber-400 font-mono tracking-tight">0.91</div>
+            <div class="text-xs text-slate-400 mt-2">
+              Umbral recomendado: <span class="text-slate-200 font-semibold font-mono">0.95</span> · Crítico: <span class="text-rose-400 font-semibold font-mono">&lt; 0.90</span>
+            </div>
+            <div id="pf-state-label" class="text-xs sm:text-sm font-semibold text-rose-400 mt-1.5">
+              Estado: requiere corrección
+            </div>
+          </div>
+
+          <!-- Simulador de pruebas de frontera (como en los tests del backend) -->
+          <div class="space-y-2">
+            <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block">Probar escenarios de telemetría (Backend Rule &lt; 0.90)</span>
+            <div class="grid grid-cols-4 gap-2">
+              <button onclick="setPowerFactor(0.89)" class="py-2 rounded-xl bg-rose-950/70 hover:bg-rose-900/80 border border-rose-500/40 text-rose-300 font-mono text-xs font-bold cursor-pointer">0.89</button>
+              <button onclick="setPowerFactor(0.90)" class="py-2 rounded-xl bg-amber-950/60 hover:bg-amber-900/70 border border-amber-500/40 text-amber-300 font-mono text-xs font-bold cursor-pointer">0.90</button>
+              <button onclick="setPowerFactor(0.91)" class="py-2 rounded-xl bg-amber-950/60 hover:bg-amber-900/70 border border-amber-500/40 text-amber-300 font-mono text-xs font-bold cursor-pointer">0.91</button>
+              <button onclick="setPowerFactor(0.96)" class="py-2 rounded-xl bg-emerald-950/70 hover:bg-emerald-900/80 border border-emerald-500/40 text-emerald-300 font-mono text-xs font-bold cursor-pointer">0.96</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card Derecha: Tendencia semanal -->
+        <div class="glass-card rounded-2xl p-5 sm:p-6 lg:col-span-7 flex flex-col justify-between">
+          <div class="flex items-center justify-between mb-3">
+            <div>
+              <h3 class="text-base sm:text-lg font-bold text-white">Tendencia del factor de potencia</h3>
+              <p class="text-xs text-slate-400">Evolución semanal tras calibración de banco de condensadores.</p>
+            </div>
+            <span class="inline-flex items-center gap-2 text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-1 rounded-lg font-semibold">
+              <span class="w-4 h-1 bg-amber-400 inline-block"></span> Factor Potencia
+            </span>
+          </div>
+          <div class="relative w-full h-64 sm:h-72">
+            <canvas id="powerFactorChart"></canvas>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- VISTA 7: HISTÓRICO DE EVENTOS CRÍTICOS                                -->
+    <!-- ===================================================================== -->
+    <section id="view-historico" class="view-section hidden space-y-5">
+      <div class="glass-card rounded-2xl p-5 sm:p-6 space-y-5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-lg sm:text-xl font-bold text-white">Histórico de eventos críticos</h2>
+            <p class="text-xs sm:text-sm text-slate-400 mt-0.5">
+              Registro de eventos para análisis y auditoría energética.
+            </p>
+          </div>
+          <div class="flex items-center gap-2">
+            <select id="historyFilterType" onchange="renderHistoryTable()" class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-emerald-400">
+              <option value="ALL">Todos los tipos</option>
+              <option value="Sobredemanda">Sobredemanda</option>
+              <option value="Anomalía de fase">Anomalía de fase</option>
+              <option value="Sensor">Sensor</option>
+              <option value="Factor de potencia">Factor de potencia</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto rounded-xl border border-slate-800/80">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-900/90 border-b border-slate-800 text-xs font-bold text-slate-300 uppercase tracking-wider">
+                <th class="py-3.5 px-4">Fecha</th>
+                <th class="py-3.5 px-4">Tipo</th>
+                <th class="py-3.5 px-4">Detalle</th>
+                <th class="py-3.5 px-4">Resolución</th>
+              </tr>
+            </thead>
+            <tbody id="historyTableBody" class="divide-y divide-slate-800/70 text-xs sm:text-sm">
+              <!-- Rellenado por JS -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- VISTA 8: REPORTES & AUDITORÍA ISO 50001                               -->
+    <!-- ===================================================================== -->
+    <section id="view-reportes" class="view-section hidden space-y-5">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+        <div class="glass-card rounded-2xl p-6 flex flex-col justify-between space-y-4">
+          <div>
+            <span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">ISO 50001:2018</span>
+            <h2 class="text-lg font-bold text-white mt-3">Reporte Mensual de Eficiencia Energética</h2>
+            <p class="text-xs sm:text-sm text-slate-400 mt-1">
+              Consolida demanda máxima, factor de potencia promedio, penalidades evitadas en soles (S/) y bitácora de anomalías de fase.
+            </p>
+          </div>
+          <div class="pt-2 flex flex-wrap gap-2.5">
+            <button onclick="downloadReport('csv')" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition cursor-pointer">
+              <i data-lucide="download" class="w-4 h-4"></i> Descargar CSV Auditoría
+            </button>
+            <button onclick="downloadReport('json')" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition cursor-pointer">
+              <i data-lucide="file-code" class="w-4 h-4 text-emerald-400"></i> Exportar JSON API
+            </button>
+          </div>
+        </div>
+
+        <div class="glass-card rounded-2xl p-6 flex flex-col justify-between space-y-4">
+          <div>
+            <span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-sky-500/15 text-sky-400 border border-sky-500/30">Trazabilidad Inmutable</span>
+            <h2 class="text-lg font-bold text-white mt-3">Certificado de Huella y Cumplimiento</h2>
+            <p class="text-xs sm:text-sm text-slate-400 mt-1">
+              Hash de verificación generado a partir de las lecturas IoT de la Planta Lima para auditorías ambientales y regulatorias.
+            </p>
+            <div class="mt-3 p-3 rounded-xl bg-slate-950/90 border border-slate-800 font-mono text-[11px] text-emerald-400 break-all">
+              SHA-256: 8f94e2c1a7b04d9e3120c8b44f7a901e2b6c5d8a19f03e4b7c2d1a09f8e7d6c5
+            </div>
+          </div>
+          <div class="text-xs text-slate-400 flex items-center gap-2">
+            <i data-lucide="shield-check" class="w-4 h-4 text-emerald-400"></i> Última validación: Hoy · Planta Lima, Perú
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- VISTA 9: SPRINT 1 — BACKLOG & CUMPLIMIENTO                            -->
+    <!-- ===================================================================== -->
+    <section id="view-sprint1" class="view-section hidden space-y-5">
+      <div class="glass-card rounded-2xl p-5 sm:p-6 space-y-5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-lg sm:text-xl font-bold text-white">Sprint 1 — Tablero de Historias de Usuario</h2>
+            <p class="text-xs sm:text-sm text-slate-400 mt-0.5">
+              Estado de implementación Backend + Frontend de los 5 entregables comprometidos (55 Story Points).
+            </p>
+          </div>
+          <span class="px-3.5 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-xs font-bold">
+            5 / 5 Completadas (100%)
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div class="rounded-2xl p-4 bg-slate-900/80 border border-slate-800 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-mono text-xs font-bold text-emerald-400">US-013 · 13 SP</span>
+              <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/20 text-emerald-300">DONE</span>
+            </div>
+            <h3 class="text-sm font-bold text-white">Dashboard de Carga Activa</h3>
+            <p class="text-xs text-slate-400">Monitoreo horario de kW, límite contratado y alerta preventiva al 90%.</p>
+          </div>
+
+          <div class="rounded-2xl p-4 bg-slate-900/80 border border-slate-800 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-mono text-xs font-bold text-emerald-400">US-001 · 8 SP</span>
+              <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/20 text-emerald-300">DONE</span>
+            </div>
+            <h3 class="text-sm font-bold text-white">Lectura IoT en Tiempo Real</h3>
+            <p class="text-xs text-slate-400">Ingesta vía POST /api/metrics de voltaje, corriente y frecuencia por circuito.</p>
+          </div>
+
+          <div class="rounded-2xl p-4 bg-slate-900/80 border border-slate-800 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-mono text-xs font-bold text-emerald-400">US-002 · 13 SP</span>
+              <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/20 text-emerald-300">DONE</span>
+            </div>
+            <h3 class="text-sm font-bold text-white">Detección de Anomalías de Fase</h3>
+            <p class="text-xs text-slate-400">Cálculo de desequilibrio L1-L2-L3 y registro de intervenciones técnicas.</p>
+          </div>
+
+          <div class="rounded-2xl p-4 bg-slate-900/80 border border-slate-800 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-mono text-xs font-bold text-emerald-400">US-006 · 13 SP</span>
+              <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/20 text-emerald-300">DONE</span>
+            </div>
+            <h3 class="text-sm font-bold text-white">Prevención de Costos Energéticos</h3>
+            <p class="text-xs text-slate-400">Proyección de penalidades en Soles (S/) y recomendaciones de ahorro.</p>
+          </div>
+
+          <div class="rounded-2xl p-4 bg-slate-900/80 border border-slate-800 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-mono text-xs font-bold text-emerald-400">US-008 · 8 SP</span>
+              <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/20 text-emerald-300">DONE</span>
+            </div>
+            <h3 class="text-sm font-bold text-white">Monitor de Factor de Potencia</h3>
+            <p class="text-xs text-slate-400">Alerta automática en /api/alerts cuando powerFactor &lt; 0.90.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- VISTA 10: CONFIGURACIÓN & CONEXIÓN BACKEND                            -->
+    <!-- ===================================================================== -->
+    <section id="view-configuracion" class="view-section hidden space-y-5">
+      <div class="glass-card rounded-2xl p-5 sm:p-6 max-w-3xl space-y-5">
+        <div>
+          <h2 class="text-lg sm:text-xl font-bold text-white">Configuración de Backend Spring Boot & Umbrales</h2>
+          <p class="text-xs sm:text-sm text-slate-400 mt-0.5">
+            Conecta este frontend directamente con tu servidor local de EcoFlow o mantén el modo de simulación interactiva.
+          </p>
+        </div>
+
+        <div class="space-y-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1.5">URL Base del Backend API</label>
+            <div class="flex flex-col sm:flex-row gap-2.5">
+              <input id="apiBaseUrlInput" type="text" value="/api" readonly class="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 font-mono text-xs sm:text-sm text-emerald-300 focus:outline-none focus:border-emerald-400" />
+              <button onclick="testBackendConnection()" class="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition cursor-pointer">
+                Probar conexión GET /alerts
+              </button>
+            </div>
+            <p id="apiTestFeedback" class="text-xs text-slate-400 mt-2">
+              Endpoints esperados: <code class="text-slate-300">POST /api/metrics</code> y <code class="text-slate-300">GET /api/alerts</code>.
+            </p>
+            <label for="metricsApiKey" class="block text-xs font-semibold text-slate-300 mt-4 mb-1.5">Clave API para registrar lecturas de prueba</label>
+            <input id="metricsApiKey" type="password" autocomplete="off" class="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-700 font-mono text-sm text-white" />
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1.5">Umbral Crítico Factor de Potencia</label>
+              <input type="number" step="0.01" value="0.90" class="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-700 font-mono text-sm text-white" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1.5">Desequilibrio Máximo de Fase (%)</label>
+              <input type="number" step="0.5" value="5.0" class="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-700 font-mono text-sm text-white" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL: REGISTRAR INTERVENCIÓN TÉCNICA (US-002)                        -->
+  <!-- ===================================================================== -->
+  <div id="interventionModal" class="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs hidden items-center justify-center p-4">
+    <div class="glass-card rounded-2xl max-w-md w-full p-6 space-y-4 border border-slate-700">
+      <div class="flex items-center justify-between">
+        <h3 class="text-lg font-bold text-white">Registrar Intervención de Fase</h3>
+        <button onclick="closeInterventionModal()" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <p class="text-xs text-slate-400">
+        Documenta la acción correctiva aplicada sobre el desequilibrio <strong class="text-amber-400">L2 - L3</strong>. Esto actualizará el estado y quedará registrado en el Histórico.
+      </p>
+      <div class="space-y-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Técnico responsable</label>
+          <input id="techNameInput" type="text" value="Ing. Carlos Mendoza — Mantenimiento" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-400" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Acción realizada</label>
+          <select id="techActionSelect" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-400">
+            <option value="Balanceo de cargas en tablero L2-L3">Balanceo de cargas en tablero L2-L3</option>
+            <option value="Ajuste de bornes y revisión de contactor">Ajuste de bornes y revisión de contactor</option>
+            <option value="Inspección termográfica y redistribución">Inspección termográfica y redistribución</option>
+          </select>
+        </div>
+      </div>
+      <div class="flex justify-end gap-2.5 pt-2">
+        <button onclick="closeInterventionModal()" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold hover:bg-slate-700">Cancelar</button>
+        <button onclick="submitIntervention()" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold">Guardar y Normalizar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST NOTIFICATION -->
+  <div id="toastBox" class="fixed bottom-5 right-5 z-50 hidden items-center gap-2.5 px-4 py-3 rounded-xl bg-slate-900 border border-emerald-500/40 text-xs font-semibold text-emerald-300 shadow-2xl">
+    <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400"></i>
+    <span id="toastMessage">Operación completada</span>
+  </div>
+
+
+</body>
+</html>

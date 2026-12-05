@@ -1,0 +1,757 @@
+if (window.tailwind) window.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      fontFamily: {
+        sans: ['Inter', 'sans-serif'],
+        mono: ['JetBrains Mono', 'monospace'],
+      },
+      colors: {
+        navy: {
+          950: '#060911',
+          900: '#080c14',
+          850: '#0b111d',
+          800: '#0d1422',
+          700: '#131d2f',
+        },
+        emerald: {
+          450: '#26d07c',
+        }
+      }
+    }
+  }
+};
+
+// =========================================================================
+// ESTADO GLOBAL DE ECOFLOW MONITOR
+// =========================================================================
+const state = {
+  activeTab: 'dashboard',
+  liveSimulation: true,
+  currentLoadKw: 760,
+  contractLimitKw: 800,
+  loadSheddingActive: false,
+  powerFactor: 0.91,
+  phaseL2L3: 12.5,
+  anomaliesCount: 2,
+  activeAlertsCount: 3,
+  sensors: [
+    { id: 'SEN-001', circuit: 'Planta A', voltage: 220, current: 80, freq: 60, lastSeen: 'Ahora', status: 'Activo' },
+    { id: 'SEN-002', circuit: 'Data Center', voltage: 218, current: 42, freq: 60, lastSeen: 'Hace 10 s', status: 'Revisar' },
+    { id: 'SEN-008', circuit: 'Compresores', voltage: null, current: null, freq: null, lastSeen: 'Hace 18 min', status: 'Desconectado' },
+    { id: 'SEN-014', circuit: 'Oficinas', voltage: 221, current: 18, freq: 60, lastSeen: 'Ahora', status: 'Activo' },
+    { id: 'SEN-019', circuit: 'Línea Ensamble', voltage: 220, current: 64, freq: 60, lastSeen: 'Ahora', status: 'Activo' },
+  ],
+  historyEvents: [
+    { date: '2026-05-19 14:12', type: 'Sobredemanda', detail: '95% límite contratado', resolution: 'Reducción de carga' },
+    { date: '2026-05-19 13:47', type: 'Anomalía de fase', detail: 'Fase B desviada 12.5%', resolution: 'Inspección eléctrica' },
+    { date: '2026-05-18 20:05', type: 'Sensor', detail: 'SEN-008 desconectado', resolution: 'Reconexión manual' },
+  ]
+};
+
+const tabTitles = {
+  dashboard: 'Dashboard principal',
+  us013: 'US-013 Carga Activa',
+  us001: 'US-001 Lectura IoT',
+  us002: 'US-002 Anomalías',
+  us006: 'US-006 Costos',
+  us008: 'US-008 Factor Potencia',
+  historico: 'Histórico',
+  reportes: 'Reportes y Auditoría ISO 50001',
+  sprint1: 'Sprint 1 — Cumplimiento',
+  configuracion: 'Configuración del Sistema'
+};
+
+let charts = {};
+const metricsUrl = '/api/metrics';
+const alertsUrl = '/api/alerts';
+const demoSensors = state.sensors;
+const demoEvents = state.historyEvents;
+const localEvents = [];
+let hasMetrics = false;
+let refreshInProgress;
+
+async function readRecords(url) {
+  const response = await fetch(url, { cache: 'no-store' });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const records = await response.json();
+  if (!Array.isArray(records)) throw new Error('Respuesta inesperada');
+  return records.sort((first, second) => String(second.timestamp).localeCompare(String(first.timestamp)));
+}
+
+function applyMetrics(metrics) {
+  if (metrics.length === 0 && !hasMetrics) return;
+  hasMetrics = metrics.length > 0;
+  if (!hasMetrics) {
+    state.sensors = demoSensors;
+    document.getElementById('dash-kpi-iot').textContent = '48/50';
+    state.currentLoadKw = 760;
+    setPowerFactor(0.91, false);
+  } else {
+    const latest = new Map();
+    for (const metric of metrics) {
+      if (!latest.has(metric.deviceId)) latest.set(metric.deviceId, metric);
+    }
+    const readings = [...latest.values()];
+    state.sensors = readings.map(metric => ({
+      id: metric.deviceId,
+      circuit: demoSensors.find(sensor => sensor.id === metric.deviceId)?.circuit ?? '—',
+      voltage: metric.voltage,
+      current: metric.current,
+      freq: null,
+      lastSeen: formatTimestamp(metric.timestamp),
+      status: metric.powerFactor != null && metric.powerFactor < 0.90 ? 'Revisar' : 'Registrado'
+    }));
+    document.getElementById('dash-kpi-iot').textContent = String(latest.size);
+    state.currentLoadKw = Number((readings.reduce((sum, metric) => sum + metric.power, 0) / 1000).toFixed(2));
+    const { powerFactor, power, voltage, current } = metrics[0];
+    setPowerFactor(powerFactor ?? (voltage * current > 0 ? power / (voltage * current) : null), false);
+  }
+  updateLoadMetrics();
+  renderSensorsTable();
+}
+
+function applyAlerts(alerts) {
+  const demoMode = !hasMetrics && alerts.length === 0;
+  const events = demoMode ? demoEvents : alerts.map(alert => ({
+    date: formatTimestamp(alert.timestamp),
+    type: alert.message.startsWith('ALERTA: Bajo factor de potencia') ? 'Factor de potencia' : 'Sobredemanda',
+    detail: alert.message,
+    resolution: '—'
+  }));
+  state.historyEvents = [...localEvents, ...events];
+  document.getElementById('headerAlertCount').textContent = demoMode
+    ? `${state.activeAlertsCount} alertas activas`
+    : `${alerts.length} alertas registradas`;
+  renderHistoryTable();
+}
+
+function refreshBackend() {
+  if (refreshInProgress) return refreshInProgress;
+  refreshInProgress = Promise.allSettled([readRecords(metricsUrl), readRecords(alertsUrl)])
+    .then(([metrics, alerts]) => {
+      if (metrics.status === 'fulfilled') applyMetrics(metrics.value);
+      if (alerts.status === 'fulfilled') applyAlerts(alerts.value);
+      const connected = metrics.status === 'fulfilled' && alerts.status === 'fulfilled';
+      const hasRecords = hasMetrics || (alerts.status === 'fulfilled' && alerts.value.length > 0);
+      const badge = document.getElementById('backendStatusBadge');
+      const label = connected
+        ? (hasRecords ? 'Backend conectado' : 'Sin registros · simulación')
+        : (hasRecords || state.historyEvents.some(event => event.resolution === '—')
+          ? 'Conexión parcial · últimos datos'
+          : 'Simulación local');
+      badge.lastChild.textContent = ` ${label}`;
+      return { metrics, alerts };
+    })
+    .finally(() => { refreshInProgress = null; });
+  return refreshInProgress;
+}
+
+function formatTimestamp(timestamp) {
+  return String(timestamp).replace('T', ' ').slice(0, 16);
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, char => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[char]);
+}
+
+// =========================================================================
+// NAVEGACIÓN ENTRE PESTAÑAS
+// =========================================================================
+function switchTab(tabId) {
+  state.activeTab = tabId;
+
+  // Actualizar botones del sidebar
+  document.querySelectorAll('#sidebarNav .nav-item').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.tab === tabId);
+  });
+
+  // Mostrar vista correspondiente
+  document.querySelectorAll('.view-section').forEach(sec => {
+    sec.classList.add('hidden');
+  });
+  const target = document.getElementById(`view-${tabId}`);
+  if (target) target.classList.remove('hidden');
+
+  // Actualizar título superior
+  document.getElementById('headerTitle').textContent = tabTitles[tabId] || 'Dashboard principal';
+
+  // Cerrar sidebar en móvil
+  toggleMobileSidebar(false);
+
+  // Redimensionar gráficos si entran en vista
+  Object.values(charts).forEach(ch => ch && ch.resize());
+}
+
+function toggleMobileSidebar(open) {
+  const sidebar = document.getElementById('sidebar');
+  const overlay = document.getElementById('sidebarOverlay');
+  if (open) {
+    sidebar.classList.remove('-translate-x-full');
+    overlay.classList.remove('hidden');
+  } else {
+    sidebar.classList.add('-translate-x-full');
+    overlay.classList.add('hidden');
+  }
+}
+
+// =========================================================================
+// GRÁFICOS CHART.JS
+// =========================================================================
+function initCharts() {
+  Chart.defaults.color = '#94a3b8';
+  Chart.defaults.font.family = "'Inter', sans-serif";
+
+  // 1. Dashboard: Carga Activa 08:00 - 14:00
+  const ctxDash = document.getElementById('dashboardLoadChart').getContext('2d');
+  const gradEmerald = ctxDash.createLinearGradient(0, 0, 0, 280);
+  gradEmerald.addColorStop(0, 'rgba(52, 211, 153, 0.35)');
+  gradEmerald.addColorStop(1, 'rgba(52, 211, 153, 0.01)');
+
+  charts.dashboardLoad = new Chart(ctxDash, {
+    type: 'line',
+    data: {
+      labels: ['08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00'],
+      datasets: [{
+        label: 'Carga Activa (kW)',
+        data: [415, 510, 585, 608, 690, 760, 720],
+        borderColor: '#34d399',
+        borderWidth: 3,
+        backgroundColor: gradEmerald,
+        fill: true,
+        tension: 0.4,
+        pointRadius: 4,
+        pointBackgroundColor: '#34d399',
+        pointHoverRadius: 6
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: '#0f172a',
+          borderColor: '#334155',
+          borderWidth: 1,
+          padding: 10,
+          callbacks: {
+            label: ctx => ` ${ctx.parsed.y} kW`
+          }
+        }
+      },
+      scales: {
+        x: {
+          grid: { color: 'rgba(51, 65, 85, 0.25)' },
+          ticks: { font: { family: "'JetBrains Mono', monospace", size: 11 } }
+        },
+        y: {
+          min: 400,
+          max: 800,
+          grid: { color: 'rgba(51, 65, 85, 0.25)' },
+          ticks: { font: { family: "'JetBrains Mono', monospace", size: 11 } }
+        }
+      }
+    }
+  });
+
+  // 2. Dashboard: Donut Sectores
+  const ctxDonut = document.getElementById('sectorDonutChart').getContext('2d');
+  charts.sectorDonut = new Chart(ctxDonut, {
+    type: 'doughnut',
+    data: {
+      labels: ['Producción', 'Servidores', 'Climatización', 'Iluminación', 'Otros'],
+      datasets: [{
+        data: [42, 22, 18, 11, 7],
+        backgroundColor: ['#34d399', '#38bdf8', '#a78bfa', '#fbbf24', '#f87171'],
+        borderColor: '#0d1422',
+        borderWidth: 3,
+        hoverOffset: 6
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      cutout: '66%',
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: '#0f172a',
+          borderColor: '#334155',
+          borderWidth: 1,
+          callbacks: {
+            label: ctx => ` ${ctx.label}: ${ctx.parsed}%`
+          }
+        }
+      }
+    }
+  });
+
+  // 3. US-013: Carga Activa 24h vs Límite Contratado
+  const ctxUs013 = document.getElementById('us013Chart').getContext('2d');
+  charts.us013 = new Chart(ctxUs013, {
+    type: 'line',
+    data: {
+      labels: ['00:00', '03:00', '06:00', '09:00', '12:00', '15:00', '18:00', '21:00'],
+      datasets: [
+        {
+          label: 'Carga Activa kW',
+          data: [355, 420, 510, 610, 760, 720, 580, 430],
+          borderColor: '#34d399',
+          borderWidth: 3,
+          backgroundColor: gradEmerald,
+          fill: true,
+          tension: 0.4,
+          pointRadius: 4,
+          pointBackgroundColor: '#34d399'
+        },
+        {
+          label: 'Límite contratado',
+          data: [800, 800, 800, 800, 800, 800, 800, 800],
+          borderColor: '#f87171',
+          borderWidth: 2,
+          borderDash: [5, 5],
+          pointRadius: 3,
+          pointBackgroundColor: '#f87171',
+          fill: false
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: '#0f172a',
+          borderColor: '#334155',
+          borderWidth: 1
+        }
+      },
+      scales: {
+        x: {
+          grid: { color: 'rgba(51, 65, 85, 0.25)' },
+          ticks: { font: { family: "'JetBrains Mono', monospace", size: 11 } }
+        },
+        y: {
+          min: 350,
+          max: 850,
+          grid: { color: 'rgba(51, 65, 85, 0.25)' },
+          ticks: { font: { family: "'JetBrains Mono', monospace", size: 11 } }
+        }
+      }
+    }
+  });
+
+  // 4. US-008: Tendencia Factor de Potencia
+  const ctxPf = document.getElementById('powerFactorChart').getContext('2d');
+  const gradAmber = ctxPf.createLinearGradient(0, 0, 0, 260);
+  gradAmber.addColorStop(0, 'rgba(250, 204, 21, 0.28)');
+  gradAmber.addColorStop(1, 'rgba(250, 204, 21, 0.01)');
+
+  charts.pfTrend = new Chart(ctxPf, {
+    type: 'line',
+    data: {
+      labels: ['Semana 1', 'Semana 2', 'Semana 3', 'Semana 4'],
+      datasets: [{
+        label: 'Factor Potencia',
+        data: [0.88, 0.91, 0.94, 0.97],
+        borderColor: '#facc15',
+        borderWidth: 3,
+        backgroundColor: gradAmber,
+        fill: true,
+        tension: 0.25,
+        pointRadius: 4,
+        pointBackgroundColor: '#facc15'
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { grid: { color: 'rgba(51, 65, 85, 0.25)' } },
+        y: {
+          min: 0.88,
+          max: 0.98,
+          grid: { color: 'rgba(51, 65, 85, 0.25)' },
+          ticks: { font: { family: "'JetBrains Mono', monospace", size: 11 } }
+        }
+      }
+    }
+  });
+}
+
+// =========================================================================
+// LÓGICA INTERACTIVA DE VISTAS
+// =========================================================================
+function updateLoadMetrics() {
+  const pct = Math.round((state.currentLoadKw / state.contractLimitKw) * 100);
+  document.getElementById('dash-kpi-load').textContent = `${state.currentLoadKw} kW`;
+  document.getElementById('donutTotalLabel').textContent = `${state.currentLoadKw} kW`;
+  document.getElementById('us013-demand').textContent = `${state.currentLoadKw} kW`;
+
+  const usageEl = document.getElementById('us013-usage');
+  const noteEl = document.getElementById('us013-usage-note');
+  usageEl.textContent = `${pct}%`;
+
+  if (pct >= 90) {
+    usageEl.className = 'text-3xl font-extrabold text-rose-400 font-mono mt-1.5';
+    noteEl.textContent = 'Umbral preventivo ≥ 90% superado';
+    noteEl.className = 'text-[11px] text-rose-300/80 mt-1 block';
+  } else {
+    usageEl.className = 'text-3xl font-extrabold text-emerald-400 font-mono mt-1.5';
+    noteEl.textContent = 'Operación dentro de margen seguro';
+    noteEl.className = 'text-[11px] text-emerald-300/80 mt-1 block';
+  }
+}
+
+function updateContractLimit(val) {
+  const num = Math.max(500, Math.min(1500, Number(val) || 800));
+  state.contractLimitKw = num;
+  if (charts.us013) {
+    charts.us013.data.datasets[1].data = Array(8).fill(num);
+    charts.us013.options.scales.y.max = Math.max(850, num + 50);
+    charts.us013.update();
+  }
+  updateLoadMetrics();
+  showToast(`Límite contratado actualizado a ${num} kW`);
+}
+
+function triggerLoadShedding() {
+  state.loadSheddingActive = !state.loadSheddingActive;
+  const btnText = document.getElementById('btnLoadSheddingText');
+  if (state.loadSheddingActive) {
+    state.currentLoadKw = 640;
+    btnText.textContent = 'Restaurar Carga Nominal (760 kW)';
+    if (charts.us013) charts.us013.data.datasets[0].data[4] = 640;
+    if (charts.dashboardLoad) charts.dashboardLoad.data.datasets[0].data[5] = 640;
+    showToast('Deslastre aplicado: demanda bajó a 640 kW (80%)');
+  } else {
+    state.currentLoadKw = 760;
+    btnText.textContent = 'Simular Deslastre de Carga (-120 kW)';
+    if (charts.us013) charts.us013.data.datasets[0].data[4] = 760;
+    if (charts.dashboardLoad) charts.dashboardLoad.data.datasets[0].data[5] = 760;
+    showToast('Carga nominal restaurada a 760 kW');
+  }
+  charts.us013?.update();
+  charts.dashboardLoad?.update();
+  updateLoadMetrics();
+}
+
+// US-001 Tabla de sensores
+function renderSensorsTable() {
+  const q = (document.getElementById('sensorSearchInput')?.value || '').toLowerCase();
+  const tbody = document.getElementById('sensorsTableBody');
+  const filtered = state.sensors.filter(s =>
+    s.id.toLowerCase().includes(q) || s.circuit.toLowerCase().includes(q) || s.status.toLowerCase().includes(q)
+  );
+
+  tbody.innerHTML = filtered.map(s => {
+    let statusClass = 'text-emerald-400';
+    if (s.status === 'Revisar') statusClass = 'text-amber-400';
+    if (s.status === 'Desconectado') statusClass = 'text-rose-400';
+
+    return `
+      <tr class="hover:bg-slate-800/40 transition">
+        <td class="py-3.5 px-4 font-mono font-bold text-slate-200">${escapeHtml(s.id)}</td>
+        <td class="py-3.5 px-4 text-slate-300">${escapeHtml(s.circuit)}</td>
+        <td class="py-3.5 px-4 font-mono text-slate-200">${s.voltage !== null ? s.voltage + ' V' : '--'}</td>
+        <td class="py-3.5 px-4 font-mono text-slate-200">${s.current !== null ? s.current + ' A' : '--'}</td>
+        <td class="py-3.5 px-4 font-mono text-slate-200">${s.freq !== null ? s.freq + ' Hz' : '--'}</td>
+        <td class="py-3.5 px-4 text-slate-400">${escapeHtml(s.lastSeen)}</td>
+        <td class="py-3.5 px-4 font-semibold ${statusClass}">${s.status}</td>
+      </tr>
+    `;
+  }).join('');
+}
+
+async function simulateNewIoTReading(button) {
+  const key = document.getElementById('metricsApiKey').value.trim();
+  if (key) {
+    button.disabled = true;
+    try {
+      const response = await fetch(metricsUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-API-Key': key },
+        body: JSON.stringify({ deviceId: 'SEN-DEMO', voltage: 220, current: 5, powerFactor: state.powerFactor ?? 0.91 })
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      await refreshInProgress;
+      await refreshBackend();
+      showToast('Lectura de prueba registrada');
+    } catch (error) {
+      showToast(`Error al registrar la lectura: ${error.message}`);
+    } finally {
+      button.disabled = false;
+    }
+    return;
+  }
+  if (hasMetrics) {
+    showToast('Ingresa la clave API en Configuración para registrar una lectura de prueba');
+    return;
+  }
+  const simulated = demoSensors.map(s => {
+    if (s.status === 'Desconectado') return s;
+    const deltaV = Math.floor(Math.random() * 5) - 2;
+    const deltaA = Math.floor(Math.random() * 7) - 3;
+    return {
+      ...s,
+      voltage: 220 + deltaV,
+      current: Math.max(12, s.current + deltaA),
+      lastSeen: 'Ahora'
+    };
+  });
+  demoSensors.splice(0, demoSensors.length, ...simulated);
+  state.sensors = demoSensors;
+  renderSensorsTable();
+  showToast('Lectura simulada localmente');
+}
+
+// US-002 Anomalías e Intervención
+function openInterventionModal() {
+  const modal = document.getElementById('interventionModal');
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+}
+
+function closeInterventionModal() {
+  const modal = document.getElementById('interventionModal');
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
+}
+
+function submitIntervention() {
+  const tech = document.getElementById('techNameInput').value.trim() || 'Técnico de turno';
+  const action = document.getElementById('techActionSelect').value;
+
+  state.phaseL2L3 = 2.8;
+  state.anomaliesCount = 0;
+  state.activeAlertsCount = 1;
+
+  // Actualizar tarjetas US-002
+  const valEl = document.getElementById('phase-l2l3');
+  valEl.textContent = '2.8%';
+  valEl.className = 'text-3xl sm:text-4xl font-extrabold text-emerald-400 font-mono mt-2';
+  document.getElementById('phase-l2l3-status').textContent = 'Normalizado tras intervención';
+  document.getElementById('phase-l2l3-status').className = 'text-xs text-emerald-300 mt-1.5 block';
+  document.getElementById('phase-l2l3-pill').textContent = 'Normal';
+  document.getElementById('phase-l2l3-pill').className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+  document.getElementById('phase-l2l3-card').className = 'rounded-2xl p-5 bg-slate-900/75 border border-emerald-500/40';
+
+  // Actualizar KPIs globales
+  document.getElementById('dash-kpi-anomalies').textContent = '0';
+  document.getElementById('navAnomalyBadge').textContent = '0';
+  document.getElementById('headerAlertCount').textContent = '1 alerta activa';
+
+  // Agregar al histórico
+  const now = new Date();
+  const stamp = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')} ${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+  const intervention = {
+    date: stamp,
+    type: 'Anomalía de fase',
+    detail: `L2-L3 corregido (12.5% → 2.8%) por ${tech}`,
+    resolution: action
+  };
+  localEvents.unshift(intervention);
+  state.historyEvents = [intervention, ...state.historyEvents];
+  renderHistoryTable();
+  closeInterventionModal();
+  showToast('Intervención registrada en el Histórico');
+}
+
+function simulatePhaseSpike() {
+  state.phaseL2L3 = 13.4;
+  state.anomaliesCount = 2;
+  state.activeAlertsCount = 3;
+
+  const valEl = document.getElementById('phase-l2l3');
+  valEl.textContent = '13.4%';
+  valEl.className = 'text-3xl sm:text-4xl font-extrabold text-amber-400 font-mono mt-2';
+  document.getElementById('phase-l2l3-status').textContent = 'Atención requerida';
+  document.getElementById('phase-l2l3-status').className = 'text-xs text-amber-300/90 mt-1.5 block';
+  document.getElementById('phase-l2l3-pill').textContent = 'Desviación crítica';
+  document.getElementById('phase-l2l3-pill').className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30';
+  document.getElementById('phase-l2l3-card').className = 'rounded-2xl p-5 bg-amber-950/15 border border-amber-500/45';
+
+  document.getElementById('dash-kpi-anomalies').textContent = '2';
+  document.getElementById('navAnomalyBadge').textContent = '2';
+  document.getElementById('headerAlertCount').textContent = '3 alertas activas';
+  showToast('Alerta US-002: Desequilibrio L2-L3 en 13.4%');
+}
+
+// US-006 Costos
+function recalculateCosts(kwReduced) {
+  const kw = Number(kwReduced);
+  document.getElementById('peakReductionLabel').textContent = `${kw} kW`;
+  const savings = kw * 50; // S/ 50 por kW recortado en hora punta
+  const basePenalty = 5248.50;
+  const newPenalty = Math.max(0, basePenalty - savings);
+
+  document.getElementById('cost-with').textContent = `S/ ${newPenalty.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  document.getElementById('cost-savings').textContent = `S/ ${savings.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  document.getElementById('dash-kpi-savings').textContent = `S/ ${savings.toLocaleString('es-PE')}`;
+}
+
+function updateRecCounter() {
+  const checked = document.querySelectorAll('.rec-check:checked').length;
+  document.getElementById('recProgressBadge').textContent = `${checked}/4 activas`;
+}
+
+// US-008 Factor de Potencia
+function setPowerFactor(pf, simulated = true) {
+  state.powerFactor = pf;
+  const pfStr = pf?.toFixed(2) ?? '—';
+  const giant = document.getElementById('pf-giant-value');
+  const label = document.getElementById('pf-state-label');
+  const dashVal = document.getElementById('dash-kpi-pf');
+  const dashSub = document.getElementById('dash-kpi-pf-sub');
+  const banner = document.getElementById('criticalBanner');
+
+  giant.textContent = pfStr;
+  dashVal.textContent = pfStr;
+
+  if (pf == null) {
+    label.textContent = 'Factor de potencia sin lectura';
+    dashSub.textContent = 'Sin lectura';
+    banner.classList.add('hidden');
+  } else if (pf < 0.90) {
+    giant.className = 'text-6xl font-extrabold text-rose-400 font-mono tracking-tight';
+    label.textContent = 'Estado: ALERTA CRÍTICA (< 0.90)';
+    label.className = 'text-xs sm:text-sm font-bold text-rose-400 mt-1.5';
+    dashSub.textContent = 'US-008 alerta crítica';
+    dashSub.className = 'text-xs font-semibold text-rose-400 mt-1.5';
+    banner.classList.remove('hidden');
+    document.getElementById('criticalBannerTitle').textContent = `Alerta US-008: Factor de Potencia Crítico (${pfStr})`;
+    document.getElementById('criticalBannerDesc').textContent = 'Regla backend activada (powerFactor < 0.90). Se recomienda conectar banco de capacitores.';
+  } else if (pf < 0.95) {
+    giant.className = 'text-6xl font-extrabold text-amber-400 font-mono tracking-tight';
+    label.textContent = 'Estado: requiere corrección';
+    label.className = 'text-xs sm:text-sm font-semibold text-amber-400 mt-1.5';
+      dashSub.textContent = 'US-008 requiere corrección';
+    dashSub.className = 'text-xs font-semibold text-amber-400 mt-1.5';
+    banner.classList.add('hidden');
+  } else {
+    giant.className = 'text-6xl font-extrabold text-emerald-400 font-mono tracking-tight';
+    label.textContent = 'Estado: óptimo (sin penalidad reactiva)';
+    label.className = 'text-xs sm:text-sm font-semibold text-emerald-400 mt-1.5';
+    dashSub.textContent = 'US-008 óptimo';
+    dashSub.className = 'text-xs font-semibold text-emerald-400 mt-1.5';
+    banner.classList.add('hidden');
+  }
+  if (simulated) showToast(`Factor de potencia simulado en ${pfStr}`);
+}
+
+// Histórico
+function renderHistoryTable() {
+  const filter = document.getElementById('historyFilterType')?.value || 'ALL';
+  const tbody = document.getElementById('historyTableBody');
+  const items = filter === 'ALL'
+    ? state.historyEvents
+    : state.historyEvents.filter(e => e.type === filter);
+
+  tbody.innerHTML = items.map(ev => `
+    <tr class="hover:bg-slate-800/40 transition">
+      <td class="py-3.5 px-4 font-mono text-xs text-slate-300">${escapeHtml(ev.date)}</td>
+      <td class="py-3.5 px-4 font-semibold text-slate-200">${escapeHtml(ev.type)}</td>
+      <td class="py-3.5 px-4 text-slate-300">${escapeHtml(ev.detail)}</td>
+      <td class="py-3.5 px-4 text-emerald-300 font-medium">${escapeHtml(ev.resolution)}</td>
+    </tr>
+  `).join('');
+}
+
+// Exportar Reportes
+function downloadReport(format) {
+  let content = '';
+  let mime = 'text/plain';
+  let filename = `ecoflow-reporte-lima.${format}`;
+
+  if (format === 'csv') {
+    const csvCell = value => `"${String(value).replace(/^[=+\-@\t\r\n]/, "'$&").replaceAll('"', '""')}"`;
+    content = 'Fecha,Tipo,Detalle,Resolucion\n' + state.historyEvents
+      .map(event => [event.date, event.type, event.detail, event.resolution].map(csvCell).join(',')).join('\n');
+    mime = 'text/csv;charset=utf-8;';
+  } else {
+    content = JSON.stringify({
+      planta: 'Planta Lima, Perú',
+      generado: new Date().toISOString(),
+      kpis: {
+        cargaActivaKw: state.currentLoadKw,
+        limiteContratadoKw: state.contractLimitKw,
+        factorPotencia: state.powerFactor,
+        ahorroMensualSoles: 4000
+      },
+      sensores: state.sensors,
+      eventos: state.historyEvents
+    }, null, 2);
+    mime = 'application/json';
+  }
+
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast(`Archivo ${filename} descargado`);
+}
+
+// Probar conexión real al Backend Spring Boot
+async function testBackendConnection() {
+  const feedback = document.getElementById('apiTestFeedback');
+  feedback.textContent = 'Consultando el backend…';
+  const { metrics, alerts } = await refreshBackend();
+  feedback.textContent = metrics.status === 'fulfilled' && alerts.status === 'fulfilled'
+    ? `Backend conectado. ${metrics.value.length} mediciones y ${alerts.value.length} alertas recibidas.`
+    : 'No se pudieron consultar todos los datos del backend.';
+}
+
+// Reloj en tiempo real y telemetría automática
+function updateClock() {
+  const now = new Date();
+  const formatted = now.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', hour12: true });
+  document.getElementById('liveClock').textContent = formatted;
+}
+
+function toggleLiveSimulation(enabled) {
+  state.liveSimulation = enabled;
+  showToast(enabled ? 'Telemetría IoT en vivo activada' : 'Telemetría en pausa');
+}
+
+let toastTimer = null;
+function showToast(msg) {
+  const box = document.getElementById('toastBox');
+  document.getElementById('toastMessage').textContent = msg;
+  box.classList.remove('hidden');
+  box.classList.add('flex');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    box.classList.add('hidden');
+    box.classList.remove('flex');
+  }, 3000);
+}
+
+// Inicialización al cargar
+window.addEventListener('DOMContentLoaded', () => {
+  window.lucide?.createIcons();
+  if (window.Chart) initCharts();
+  renderSensorsTable();
+  renderHistoryTable();
+  updateClock();
+  void refreshBackend();
+  setInterval(updateClock, 15000);
+  setInterval(() => {
+    if (state.liveSimulation) void refreshBackend();
+  }, 15000);
+
+  // Fluctuación sutil cada 4 segundos cuando la telemetría está activa
+  setInterval(() => {
+    if (!state.liveSimulation || state.loadSheddingActive || hasMetrics) return;
+    const jitter = Math.floor(Math.random() * 9) - 4; // -4 a +4 kW
+    state.currentLoadKw = 760 + jitter;
+    updateLoadMetrics();
+  }, 4000);
+});
