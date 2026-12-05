@@ -74,6 +74,8 @@ let manualRefreshRequested = false;
 let registeredDevices = [];
 let backendMetrics = [];
 let selectedDeviceIds = null;
+let chartsRequest;
+let chartsScope;
 
 function canRefreshLive() {
   return state.liveSimulation && !document.hidden && !document.activeElement?.matches(
@@ -143,36 +145,27 @@ function renderDeviceData() {
     .filter(device => !deviceSelect.value || device.deviceId === deviceSelect.value)
     .map(device => device.deviceId));
   selectedDeviceIds = sectorSelect.value || deviceSelect.value ? selectedIds : null;
-  const powerBySector = new Map();
-  for (const [id, metric] of latest) {
-    if (!selectedIds.has(id)) continue;
-    const { sector } = devices.get(id);
-    powerBySector.set(sector, (powerBySector.get(sector) ?? 0) + metric.power / 1000);
-  }
   document.getElementById('dash-kpi-iot').textContent = String(selectedIds.size);
-  state.currentLoadKw = Number([...powerBySector.values()].reduce((sum, power) => sum + power, 0).toFixed(2));
-  const recentReadings = backendMetrics.filter(metric => selectedIds.has(metric.deviceId)).slice(0, 12);
-  const reading = recentReadings[0];
+  const currentWatts = [...selectedIds].reduce((sum, id) => sum + (latest.get(id)?.power ?? 0), 0);
+  state.currentLoadKw = Number((currentWatts / 1000).toFixed(2));
+  const reading = backendMetrics.find(metric => selectedIds.has(metric.deviceId));
   setStatusText('lastReadingTime', reading ? formatTimestamp(reading.timestamp, 19) : '—');
   const apparentPower = reading ? reading.voltage * reading.current : 0;
   setPowerFactor(reading?.powerFactor ?? (apparentPower > 0 ? reading.power / apparentPower : null), false);
-  const loadChart = charts.dashboardLoad;
-  if (loadChart) {
-    recentReadings.reverse();
-    loadChart.data.labels = recentReadings.map(metric => `${formatTimestamp(metric.timestamp)} · ${metric.deviceId}`);
-    loadChart.data.datasets[0].data = recentReadings.map(metric => metric.power / 1000);
-    delete loadChart.options.scales.y.min;
-    delete loadChart.options.scales.y.max;
-    loadChart.update('none');
-  }
-  renderSectorChart(powerBySector);
   updateLoadMetrics();
   renderSensorsTable();
 }
 
-function renderSectorChart(powerBySector) {
-  const labels = [...powerBySector.keys()];
-  const values = [...powerBySector.values()];
+function renderMetricCharts(loadSeries, sectorDistribution, message = 'Sin lecturas para la selección.') {
+  const loadChart = charts.dashboardLoad;
+  if (loadChart) {
+    loadChart.data.labels = loadSeries.map(reading => `${formatTimestamp(reading.timestamp, 19)} · ${reading.deviceId}`);
+    loadChart.data.datasets[0].data = loadSeries.map(reading => reading.powerKw);
+    loadChart.update('none');
+  }
+  setStatusText('dashboardLoadStatus', loadSeries.length ? '' : message);
+  const labels = sectorDistribution.map(entry => entry.sector);
+  const values = sectorDistribution.map(entry => entry.powerKw);
   const chart = charts.sectorDonut;
   if (chart) {
     chart.data.labels = labels;
@@ -185,7 +178,31 @@ function renderSectorChart(powerBySector) {
     item.textContent = `${label} · ${values[index].toFixed(2)} kW`;
     return item;
   }));
-  if (!labels.length) legend.textContent = 'Sin lecturas para la selección.';
+  if (!labels.length) legend.textContent = message;
+  const total = values.reduce((sum, power) => sum + power, 0);
+  setStatusText('donutTotalLabel', values.length ? `${total.toFixed(2)} kW` : '—');
+}
+
+async function refreshMetricCharts(canApply = () => true) {
+  const scope = dashboardFilterParams().toString();
+  chartsRequest?.abort();
+  const request = new AbortController();
+  chartsRequest = request;
+  if (scope !== chartsScope) {
+    chartsScope = scope;
+    renderMetricCharts([], [], 'Consultando lecturas…');
+  }
+
+  try {
+    const response = await fetch(`/api/metrics/charts?${scope}`, { cache: 'no-store', signal: request.signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const { loadSeries, sectorDistribution } = await response.json();
+    if (!request.signal.aborted && canApply()) renderMetricCharts(loadSeries, sectorDistribution);
+  } catch {
+    if (!request.signal.aborted && canApply()) {
+      renderMetricCharts([], [], 'No se pudieron consultar las lecturas.');
+    }
+  }
 }
 
 function renderRegisteredDevices() {
@@ -351,7 +368,7 @@ function refreshBackend(automatic = false) {
           ? 'Conexión parcial · últimos datos'
           : 'Simulación local');
       setStatusText('backendStatusLabel', label);
-      return refreshCostSummary(canApply).then(() => results);
+      return Promise.all([refreshCostSummary(canApply), refreshMetricCharts(canApply)]).then(() => results);
     })
     .finally(() => {
       refreshInProgress = null;
@@ -417,7 +434,7 @@ function initCharts() {
   Chart.defaults.color = '#94a3b8';
   Chart.defaults.font.family = "'Inter', sans-serif";
 
-  // 1. Dashboard: Carga Activa 08:00 - 14:00
+  // 1. Dashboard: Carga Activa
   const ctxDash = document.getElementById('dashboardLoadChart').getContext('2d');
   const gradEmerald = ctxDash.createLinearGradient(0, 0, 0, 280);
   gradEmerald.addColorStop(0, 'rgba(52, 211, 153, 0.35)');
@@ -426,10 +443,10 @@ function initCharts() {
   charts.dashboardLoad = new Chart(ctxDash, {
     type: 'line',
     data: {
-      labels: ['08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00'],
+      labels: [],
       datasets: [{
         label: 'Carga Activa (kW)',
-        data: [415, 510, 585, 608, 690, 760, 720],
+        data: [],
         borderColor: '#34d399',
         borderWidth: 3,
         backgroundColor: gradEmerald,
@@ -461,8 +478,6 @@ function initCharts() {
           ticks: { font: { family: "'JetBrains Mono', monospace", size: 11 } }
         },
         y: {
-          min: 400,
-          max: 800,
           grid: { color: 'rgba(51, 65, 85, 0.25)' },
           ticks: { font: { family: "'JetBrains Mono', monospace", size: 11 } }
         }
@@ -495,7 +510,7 @@ function initCharts() {
           borderColor: '#334155',
           borderWidth: 1,
           callbacks: {
-            label: ctx => ` ${ctx.label}: ${ctx.parsed}%`
+            label: ctx => ` ${ctx.label}: ${ctx.parsed.toFixed(2)} kW`
           }
         }
       }
@@ -603,7 +618,6 @@ function initCharts() {
 function updateLoadMetrics() {
   const pct = Math.round((state.currentLoadKw / state.contractLimitKw) * 100);
   document.getElementById('dash-kpi-load').textContent = `${state.currentLoadKw} kW`;
-  document.getElementById('donutTotalLabel').textContent = `${state.currentLoadKw} kW`;
   document.getElementById('us013-demand').textContent = `${state.currentLoadKw} kW`;
 
   const usageEl = document.getElementById('us013-usage');
@@ -640,17 +654,14 @@ function triggerLoadShedding() {
     state.currentLoadKw = 640;
     btnText.textContent = 'Restaurar Carga Nominal (760 kW)';
     if (charts.us013) charts.us013.data.datasets[0].data[4] = 640;
-    if (!hasBackendDeviceData && charts.dashboardLoad) charts.dashboardLoad.data.datasets[0].data[5] = 640;
     showToast('Deslastre aplicado: demanda bajó a 640 kW (80%)');
   } else {
     state.currentLoadKw = 760;
     btnText.textContent = 'Simular Deslastre de Carga (-120 kW)';
     if (charts.us013) charts.us013.data.datasets[0].data[4] = 760;
-    if (!hasBackendDeviceData && charts.dashboardLoad) charts.dashboardLoad.data.datasets[0].data[5] = 760;
     showToast('Carga nominal restaurada a 760 kW');
   }
   charts.us013?.update();
-  charts.dashboardLoad?.update();
   if (hasBackendDeviceData) renderDeviceData();
   else updateLoadMetrics();
 }
@@ -808,12 +819,17 @@ function renderCostSummary(summary, message) {
   document.getElementById('dash-kpi-savings').textContent = savings;
 }
 
-async function refreshCostSummary(canApply = () => true) {
+function dashboardFilterParams() {
   const deviceId = document.getElementById('dashboardDevice').value;
   const sector = document.getElementById('dashboardSector').value;
   const params = new URLSearchParams();
   if (deviceId) params.set('deviceId', deviceId);
   if (sector) params.set('sector', sector);
+  return params;
+}
+
+async function refreshCostSummary(canApply = () => true) {
+  const params = dashboardFilterParams();
   const scope = params.toString();
   costRequest?.abort();
   const request = new AbortController();
@@ -823,7 +839,7 @@ async function refreshCostSummary(canApply = () => true) {
     renderCostSummary(null, 'Consultando costos…');
   }
   document.getElementById('cost-scope').textContent =
-    [sector, deviceId].filter(Boolean).join(' · ') || 'Todos los dispositivos';
+    [params.get('sector'), params.get('deviceId')].filter(Boolean).join(' · ') || 'Todos los dispositivos';
 
   try {
     const response = await fetch(`/api/costs/summary?${scope}`, { cache: 'no-store', signal: request.signal });
@@ -995,6 +1011,7 @@ window.addEventListener('DOMContentLoaded', () => {
       renderDeviceData();
       renderAlerts();
       void refreshCostSummary();
+      void refreshMetricCharts();
     });
   }
   document.getElementById('deviceForm').addEventListener('submit', async event => {

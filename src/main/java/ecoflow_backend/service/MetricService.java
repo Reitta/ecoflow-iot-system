@@ -1,11 +1,13 @@
 package ecoflow_backend.service;
 
 import ecoflow_backend.dto.DeviceSummaryDTO;
+import ecoflow_backend.dto.MetricChartsDTO;
 import ecoflow_backend.model.Alert;
 import ecoflow_backend.model.Metric;
 import ecoflow_backend.repository.AlertRepository;
 import ecoflow_backend.repository.MetricRepository;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.Limit;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,6 +23,7 @@ import java.util.Locale;
 public class MetricService {
 
     private static final double LOW_POWER_FACTOR_THRESHOLD = 0.9;
+    private static final int CHART_READING_LIMIT = 12;
 
     private final MetricRepository metricRepository;
     private final AlertRepository alertRepository;
@@ -105,6 +108,12 @@ public class MetricService {
 
     public List<Metric> getAllMetrics() {
         return metricRepository.findAll();
+    }
+
+    @Transactional(readOnly = true)
+    public MetricChartsDTO getCharts(String deviceId, String sector) {
+        var readings = metricRepository.findRecentChartReadings(deviceId, sector, Limit.of(CHART_READING_LIMIT));
+        return new MetricChartsDTO(readings.reversed(), metricRepository.findChartPowerBySector(deviceId, sector));
     }
 
     public List<Metric> getMetricsByDevice(String deviceId, LocalDateTime start, LocalDateTime end) {

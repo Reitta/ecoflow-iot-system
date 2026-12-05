@@ -1,6 +1,7 @@
 package ecoflow_backend.controller;
 
 import ecoflow_backend.dto.DeviceSummaryDTO;
+import ecoflow_backend.dto.MetricChartsDTO;
 import ecoflow_backend.dto.MetricRequestDTO;
 import ecoflow_backend.model.Metric;
 import ecoflow_backend.service.MetricService;
@@ -62,6 +63,18 @@ public class MetricController {
     @GetMapping
     public ResponseEntity<List<Metric>> getAllMetrics() {
         return ResponseEntity.ok(metricService.getAllMetrics());
+    }
+
+    @Operation(
+            summary = "Consultar gráficas del dashboard",
+            description = "Devuelve hasta 12 lecturas recientes en kW y la potencia de la última lectura de cada dispositivo, sumada por sector."
+    )
+    @GetMapping("/charts")
+    public MetricChartsDTO getCharts(
+            @RequestParam(required = false) String deviceId,
+            @RequestParam(required = false) String sector
+    ) {
+        return metricService.getCharts(deviceId, sector);
     }
 
     @Operation(

@@ -276,6 +276,7 @@
           </div>
           <div class="relative w-full h-64 sm:h-72">
             <canvas id="dashboardLoadChart"></canvas>
+            <p id="dashboardLoadStatus" class="absolute inset-0 grid place-items-center pointer-events-none text-xs text-slate-400" role="status">Consultando lecturas…</p>
           </div>
         </div>
 
@@ -283,13 +284,13 @@
         <div class="glass-card rounded-2xl p-5 lg:col-span-4 flex flex-col justify-between">
           <div>
             <h2 class="text-base sm:text-lg font-bold text-white">Distribución por sectores</h2>
-            <p class="text-xs text-slate-400">Participación del consumo actual.</p>
+            <p class="text-xs text-slate-400">Potencia de la última lectura de cada dispositivo.</p>
           </div>
           <div class="relative w-full h-48 sm:h-52 my-2 flex items-center justify-center">
             <canvas id="sectorDonutChart"></canvas>
             <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
               <span class="text-[11px] text-slate-400">Total</span>
-              <span id="donutTotalLabel" class="text-base font-extrabold text-white font-mono">760 kW</span>
+              <span id="donutTotalLabel" class="text-base font-extrabold text-white font-mono">—</span>
             </div>
           </div>
           <div id="sectorLegend" class="grid grid-cols-2 gap-2 text-xs pt-2 border-t border-slate-800/80"></div>

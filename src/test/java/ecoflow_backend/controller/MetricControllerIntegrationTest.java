@@ -1,5 +1,9 @@
 package ecoflow_backend.controller;
 
+import ecoflow_backend.model.Device;
+import ecoflow_backend.model.Metric;
+import ecoflow_backend.repository.DeviceRepository;
+import ecoflow_backend.repository.MetricRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -7,6 +11,9 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
 
 import static ecoflow_backend.config.SecurityConfig.API_KEY_HEADER;
 import static org.hamcrest.Matchers.is;
@@ -22,6 +29,62 @@ class MetricControllerIntegrationTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private MetricRepository metricRepository;
+
+    @Autowired
+    private DeviceRepository deviceRepository;
+
+    @Test
+    @Transactional
+    void getCharts_FiltersBySectorAndDeviceAndSumsLatestPower() throws Exception {
+        String sector = "Sector prueba gráficas";
+        String deviceId = "CHART-CATALOG-01";
+        String otherId = "CHART-CATALOG-02";
+        deviceRepository.save(new Device(deviceId, deviceId, sector, true));
+        deviceRepository.save(new Device(otherId, otherId, sector, true));
+        LocalDateTime start = LocalDateTime.of(2026, 9, 13, 8, 0);
+        for (int i = 0; i < 12; i++) {
+            metricRepository.save(new Metric(deviceId, 220, 10, 1000, start.plusMinutes(i)));
+        }
+        metricRepository.save(new Metric(otherId, 220, 10, 1900, start.plusHours(1)));
+        metricRepository.save(new Metric(deviceId, 220, 10, 1250, start.plusHours(2)));
+        metricRepository.save(new Metric(deviceId, 220, 10, 1500, start.plusHours(2)));
+
+        mockMvc.perform(get("/api/metrics/charts").param("sector", sector))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.loadSeries.length()").value(12))
+                .andExpect(jsonPath("$.loadSeries[0].timestamp").value("2026-09-13T08:03:00"))
+                .andExpect(jsonPath("$.loadSeries[11].powerKw").value(1.5))
+                .andExpect(jsonPath("$.sectorDistribution.length()").value(1))
+                .andExpect(jsonPath("$.sectorDistribution[0].sector").value(sector))
+                .andExpect(jsonPath("$.sectorDistribution[0].powerKw").value(3.4));
+
+        mockMvc.perform(get("/api/metrics/charts").param("sector", sector).param("deviceId", deviceId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.loadSeries[11].deviceId").value(deviceId))
+                .andExpect(jsonPath("$.sectorDistribution[0].powerKw").value(1.5));
+
+        mockMvc.perform(get("/api/metrics/charts").param("sector", "Sin sector").param("deviceId", deviceId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.loadSeries").isEmpty())
+                .andExpect(jsonPath("$.sectorDistribution").isEmpty());
+    }
+
+    @Test
+    @Transactional
+    void getCharts_GroupsUncataloguedDeviceUnderSinSector() throws Exception {
+        String deviceId = "CHART-UNCATALOGUED";
+        metricRepository.save(new Metric(deviceId, 220, 10, 750, LocalDateTime.now()));
+
+        mockMvc.perform(get("/api/metrics/charts").param("deviceId", deviceId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.loadSeries.length()").value(1))
+                .andExpect(jsonPath("$.loadSeries[0].powerKw").value(0.75))
+                .andExpect(jsonPath("$.sectorDistribution[0].sector").value("Sin sector"))
+                .andExpect(jsonPath("$.sectorDistribution[0].powerKw").value(0.75));
+    }
 
     @Test
     @DisplayName("POST /api/metrics con datos válidos retorna 201 Created y potencia calculada")
