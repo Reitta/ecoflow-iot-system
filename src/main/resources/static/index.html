@@ -131,8 +131,10 @@
           <div class="flex items-center gap-2 text-xs text-slate-400 font-medium">
             <span>EcoFlow Monitor — Demo interactiva</span>
             <span id="backendStatusBadge" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Simulación Local
+              <span class="w-1.5 h-1.5 rounded-full bg-current"></span>
+              <span id="backendStatusLabel" role="status">Conexión pendiente</span>
             </span>
+            <span>Última lectura <span id="lastReadingTime" class="font-mono tabular-nums">—</span></span>
           </div>
           <h1 id="headerTitle" class="text-xl sm:text-2xl font-extrabold text-white tracking-tight mt-0.5">
             Dashboard principal

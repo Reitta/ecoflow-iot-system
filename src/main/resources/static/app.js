@@ -70,8 +70,21 @@ const demoEvents = state.historyEvents;
 const localEvents = [];
 let hasMetrics = false;
 let refreshInProgress;
+let manualRefreshRequested = false;
 let registeredDevices = [];
 let backendMetrics = [];
+let selectedDeviceIds = null;
+
+function canRefreshLive() {
+  return state.liveSimulation && !document.hidden && !document.activeElement?.matches(
+    'input:not([type="checkbox"]):not([type="radio"]):not([readonly]), textarea, select, [contenteditable]:not([contenteditable="false"])'
+  );
+}
+
+function setStatusText(id, value) {
+  const element = document.getElementById(id);
+  if (element.textContent !== value) element.textContent = value;
+}
 
 async function readRecords(url) {
   const response = await fetch(url, { cache: 'no-store' });
@@ -84,8 +97,11 @@ async function readRecords(url) {
 let hasBackendDeviceData = false;
 
 function replaceOptions(select, options, placeholder) {
+  const nextOptions = [new Option(placeholder, ''), ...options];
+  if (select.options.length === nextOptions.length && nextOptions.every((option, index) =>
+    option.value === select.options[index].value && option.text === select.options[index].text)) return;
   const previous = select.value;
-  select.replaceChildren(new Option(placeholder, ''), ...options);
+  select.replaceChildren(...nextOptions);
   if (options.some(option => option.value === previous)) select.value = previous;
 }
 
@@ -126,6 +142,7 @@ function renderDeviceData() {
   const selectedIds = new Set(inSector
     .filter(device => !deviceSelect.value || device.deviceId === deviceSelect.value)
     .map(device => device.deviceId));
+  selectedDeviceIds = sectorSelect.value || deviceSelect.value ? selectedIds : null;
   const powerBySector = new Map();
   for (const [id, metric] of latest) {
     if (!selectedIds.has(id)) continue;
@@ -136,6 +153,7 @@ function renderDeviceData() {
   state.currentLoadKw = Number([...powerBySector.values()].reduce((sum, power) => sum + power, 0).toFixed(2));
   const recentReadings = backendMetrics.filter(metric => selectedIds.has(metric.deviceId)).slice(0, 12);
   const reading = recentReadings[0];
+  setStatusText('lastReadingTime', reading ? formatTimestamp(reading.timestamp, 19) : '—');
   const apparentPower = reading ? reading.voltage * reading.current : 0;
   setPowerFactor(reading?.powerFactor ?? (apparentPower > 0 ? reading.power / apparentPower : null), false);
   const loadChart = charts.dashboardLoad;
@@ -242,19 +260,21 @@ function applyAlerts(alerts) {
     resolution: alert.acknowledged ? 'Atendida' : 'Pendiente'
   }));
   state.historyEvents = [...localEvents, ...events];
-  const activeCount = alerts.filter(alert => !alert.acknowledged).length;
-  document.getElementById('headerAlertCount').textContent =
-    activeCount === 1 ? '1 alerta activa' : `${activeCount} alertas activas`;
-  document.getElementById('navAnomalyBadge').textContent = String(activeCount);
-  document.getElementById('alertListStatus').textContent = alerts.length ? '' : 'No hay alertas registradas.';
   renderAlerts();
   renderHistoryTable();
 }
 
 function renderAlerts() {
+  const alerts = selectedDeviceIds
+    ? backendAlerts.filter(alert => selectedDeviceIds.has(alert.deviceId))
+    : backendAlerts;
+  const activeCount = alerts.filter(alert => !alert.acknowledged).length;
+  setStatusText('headerAlertCount', activeCount === 1 ? '1 alerta activa' : `${activeCount} alertas activas`);
+  setStatusText('navAnomalyBadge', String(activeCount));
+  setStatusText('alertListStatus', alerts.length ? '' : 'No hay alertas para la selección.');
   const list = document.getElementById('alertList');
   const template = document.getElementById('alertItemTemplate');
-  list.replaceChildren(...backendAlerts.map(alert => {
+  list.replaceChildren(...alerts.map(alert => {
     const item = template.content.cloneNode(true);
     item.querySelector('[data-alert-detail]').textContent = alert.message;
     item.querySelector('[data-alert-device]').textContent = `${alert.deviceId} · ${formatTimestamp(alert.timestamp)}`;
@@ -299,10 +319,14 @@ async function acknowledgeAlert(id) {
   }
 }
 
-function refreshBackend() {
+function refreshBackend(automatic = false) {
+  if (!automatic) manualRefreshRequested = true;
   if (refreshInProgress) return refreshInProgress;
+  const canApply = () => manualRefreshRequested || canRefreshLive();
   refreshInProgress = Promise.allSettled([readRecords(metricsUrl), readRecords(alertsUrl), readRecords(devicesUrl)])
     .then(([metrics, alerts, devices]) => {
+      const results = { metrics, alerts, devices };
+      if (!canApply()) return results;
       if (metrics.status === 'fulfilled') {
         backendMetrics = metrics.value;
         hasMetrics = backendMetrics.length > 0;
@@ -315,24 +339,29 @@ function refreshBackend() {
       }
       if (metrics.status === 'fulfilled' || devices.status === 'fulfilled') renderDeviceData();
       if (alerts.status === 'fulfilled') applyAlerts(alerts.value);
-      else document.getElementById('alertListStatus').textContent = 'No se pudieron consultar las alertas.';
+      else {
+        renderAlerts();
+        setStatusText('alertListStatus', 'No se pudieron consultar las alertas.');
+      }
       const connected = [metrics, alerts, devices].every(result => result.status === 'fulfilled');
       const hasRecords = hasMetrics || registeredDevices.length > 0 || (alerts.status === 'fulfilled' && alerts.value.length > 0);
-      const badge = document.getElementById('backendStatusBadge');
       const label = connected
         ? (hasRecords ? 'Backend conectado' : 'Backend conectado · sin registros')
         : (hasRecords || backendAlerts.length > 0
           ? 'Conexión parcial · últimos datos'
           : 'Simulación local');
-      badge.lastChild.textContent = ` ${label}`;
-      return refreshCostSummary().then(() => ({ metrics, alerts, devices }));
+      setStatusText('backendStatusLabel', label);
+      return refreshCostSummary(canApply).then(() => results);
     })
-    .finally(() => { refreshInProgress = null; });
+    .finally(() => {
+      refreshInProgress = null;
+      manualRefreshRequested = false;
+    });
   return refreshInProgress;
 }
 
-function formatTimestamp(timestamp) {
-  return String(timestamp).replace('T', ' ').slice(0, 16);
+function formatTimestamp(timestamp, length = 16) {
+  return String(timestamp).replace('T', ' ').slice(0, length);
 }
 
 function escapeHtml(value) {
@@ -779,7 +808,7 @@ function renderCostSummary(summary, message) {
   document.getElementById('dash-kpi-savings').textContent = savings;
 }
 
-async function refreshCostSummary() {
+async function refreshCostSummary(canApply = () => true) {
   const deviceId = document.getElementById('dashboardDevice').value;
   const sector = document.getElementById('dashboardSector').value;
   const params = new URLSearchParams();
@@ -800,14 +829,16 @@ async function refreshCostSummary() {
     const response = await fetch(`/api/costs/summary?${scope}`, { cache: 'no-store', signal: request.signal });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const summary = await response.json();
-    if (request.signal.aborted) return;
+    if (request.signal.aborted || !canApply()) return;
     const message = summary.hasIntervals
       ? 'Totales del historial disponible.'
       : summary.metricCount ? 'Se necesitan dos lecturas en instantes distintos del mismo dispositivo.'
         : 'No hay lecturas para los filtros seleccionados.';
     renderCostSummary(summary, message);
   } catch {
-    if (!request.signal.aborted) renderCostSummary(null, 'No se pudo consultar el resumen de costos.');
+    if (!request.signal.aborted && canApply()) {
+      renderCostSummary(costSummary, 'No se pudo consultar el resumen de costos.');
+    }
   }
 }
 
@@ -934,7 +965,12 @@ function updateClock() {
 
 function toggleLiveSimulation(enabled) {
   state.liveSimulation = enabled;
+  if (enabled) refreshLive();
   showToast(enabled ? 'Telemetría IoT en vivo activada' : 'Telemetría en pausa');
+}
+
+function refreshLive() {
+  if (canRefreshLive()) void refreshBackend(true);
 }
 
 let toastTimer = null;
@@ -957,6 +993,7 @@ window.addEventListener('DOMContentLoaded', () => {
   for (const id of ['dashboardSector', 'dashboardDevice']) {
     document.getElementById(id).addEventListener('change', () => {
       renderDeviceData();
+      renderAlerts();
       void refreshCostSummary();
     });
   }
@@ -969,15 +1006,14 @@ window.addEventListener('DOMContentLoaded', () => {
   renderSensorsTable();
   renderHistoryTable();
   updateClock();
-  void refreshBackend();
+  refreshLive();
   setInterval(updateClock, 15000);
-  setInterval(() => {
-    if (state.liveSimulation) void refreshBackend();
-  }, 15000);
+  setInterval(refreshLive, 5000);
+  document.addEventListener('visibilitychange', refreshLive);
 
   // Fluctuación sutil cada 4 segundos cuando la telemetría está activa
   setInterval(() => {
-    if (!state.liveSimulation || state.loadSheddingActive || hasBackendDeviceData) return;
+    if (!canRefreshLive() || state.loadSheddingActive || hasBackendDeviceData) return;
     const jitter = Math.floor(Math.random() * 9) - 4; // -4 a +4 kW
     state.currentLoadKw = 760 + jitter;
     updateLoadMetrics();
