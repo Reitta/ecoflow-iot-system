@@ -1,0 +1,33 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-ecoflow_db}"
+      POSTGRES_USER: "${DB_USERNAME:-ecoflow}"
+      POSTGRES_PASSWORD: "${DB_PASSWORD:-ecoflow-local-db-only}"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    volumes:
+      - ecoflow_pgdata:/var/lib/postgresql/data
+
+  app:
+    build: .
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_URL: "jdbc:postgresql://db:5432/${POSTGRES_DB:-ecoflow_db}"
+      DB_USERNAME: "${DB_USERNAME:-ecoflow}"
+      DB_PASSWORD: "${DB_PASSWORD:-ecoflow-local-db-only}"
+      # An empty key disables API operations that require authentication.
+      METRICS_API_KEY: "${METRICS_API_KEY:-}"
+      CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:5173}"
+
+volumes:
+  ecoflow_pgdata:
