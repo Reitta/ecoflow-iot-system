@@ -47,6 +47,8 @@ public class SecurityConfig {
                         new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.POST, "/api/metrics").access(apiKeyAccess)
+                        .requestMatchers(HttpMethod.POST, "/api/devices").access(apiKeyAccess)
+                        .requestMatchers(HttpMethod.PATCH, "/api/devices/{id}/status").access(apiKeyAccess)
                         .requestMatchers(HttpMethod.PATCH, "/api/alerts/{id}/acknowledge").access(apiKeyAccess)
                         .anyRequest().permitAll()
                 );
