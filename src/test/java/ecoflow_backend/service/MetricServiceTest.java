@@ -31,6 +31,9 @@ class MetricServiceTest {
     @Mock
     private AlertRepository alertRepository;
 
+    @Mock
+    private AuditService auditService;
+
     @InjectMocks
     private MetricService metricService;
 
@@ -59,6 +62,7 @@ class MetricServiceTest {
     @DisplayName("Debe generar y persistir una alerta cuando la potencia calculada supera los 1200 W")
     void registerMetric_PowerExceedsThreshold_CreatesAlert() {
         when(metricRepository.save(any(Metric.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(alertRepository.save(any(Alert.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         Metric result = metricService.registerMetric("SENSOR-TEST-02", 220.0, 6.5);
 
@@ -69,6 +73,7 @@ class MetricServiceTest {
         verify(alertRepository, times(1)).save(alertCaptor.capture());
 
         Alert capturedAlert = alertCaptor.getValue();
+        verify(auditService).append(capturedAlert);
         assertEquals("SENSOR-TEST-02", capturedAlert.getDeviceId());
         assertEquals(1430.0, capturedAlert.getMeasuredPower(), 0.01);
         assertEquals(1200.0, capturedAlert.getThresholdPower(), 0.01);
@@ -78,6 +83,7 @@ class MetricServiceTest {
     @Test
     void registerMetric_ActivePowerBelowThreshold_CreatesLowPowerFactorAlert() {
         when(metricRepository.save(any(Metric.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(alertRepository.save(any(Alert.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         Metric result = metricService.registerMetric("SENSOR-TEST-03", 200.0, 5.0, 890.0, null);
 
@@ -86,6 +92,7 @@ class MetricServiceTest {
         assertEquals(0.89, result.getPowerFactor(), 0.00001);
         ArgumentCaptor<Alert> alertCaptor = ArgumentCaptor.forClass(Alert.class);
         verify(alertRepository).save(alertCaptor.capture());
+        verify(auditService).append(alertCaptor.getValue());
         assertTrue(alertCaptor.getValue().getMessage().contains("ALERTA: Bajo factor de potencia"));
     }
 

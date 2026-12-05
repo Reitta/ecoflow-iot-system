@@ -18,6 +18,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.DoubleSummaryStatistics;
 import java.util.List;
 import java.util.Locale;
@@ -30,6 +31,7 @@ public class MetricService {
 
     private final MetricRepository metricRepository;
     private final AlertRepository alertRepository;
+    private final AuditService auditService;
 
     @Value("${ecoflow.energy.default-cost-per-kwh:0.85}")
     private double defaultCostPerKwh;
@@ -37,9 +39,10 @@ public class MetricService {
     @Value("${ecoflow.alerts.power-threshold-watts:1200.0}")
     private double powerThresholdWatts;
 
-    public MetricService(MetricRepository metricRepository, AlertRepository alertRepository) {
+    public MetricService(MetricRepository metricRepository, AlertRepository alertRepository, AuditService auditService) {
         this.metricRepository = metricRepository;
         this.alertRepository = alertRepository;
+        this.auditService = auditService;
     }
 
     @Transactional
@@ -71,7 +74,7 @@ public class MetricService {
             power = Math.round(apparentPower * 100.0) / 100.0;
         }
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
         Metric metric = new Metric(deviceId, voltage, current, power, now);
         metric.setPowerFactor(powerFactor);
         Metric saved = metricRepository.save(metric);
@@ -79,7 +82,7 @@ public class MetricService {
         if (power > powerThresholdWatts) {
             String message = String.format("ALERTA: Sobrecarga detectada en %s con %.2f W (Umbral: %.2f W)",
                     deviceId, power, powerThresholdWatts);
-            alertRepository.save(new Alert(deviceId, power, powerThresholdWatts, message, now));
+            saveAlert(new Alert(deviceId, power, powerThresholdWatts, message, now));
         }
 
         if (powerFactor != null && powerFactor < LOW_POWER_FACTOR_THRESHOLD) {
@@ -87,10 +90,14 @@ public class MetricService {
                     "ALERTA: Bajo factor de potencia en %s (%s, umbral: %.2f)",
                     deviceId, powerFactor, LOW_POWER_FACTOR_THRESHOLD);
             double equivalentThresholdWatts = apparentPower * LOW_POWER_FACTOR_THRESHOLD;
-            alertRepository.save(new Alert(deviceId, power, equivalentThresholdWatts, message, now));
+            saveAlert(new Alert(deviceId, power, equivalentThresholdWatts, message, now));
         }
 
         return saved;
+    }
+
+    private void saveAlert(Alert alert) {
+        auditService.append(alertRepository.save(alert));
     }
 
     public List<Alert> getAlertsByDevice(String deviceId) {

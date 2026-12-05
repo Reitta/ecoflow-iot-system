@@ -64,6 +64,7 @@ const tabTitles = {
 let charts = {};
 const metricsUrl = '/api/metrics';
 const alertsUrl = '/api/alerts';
+const auditChainUrl = '/api/audit/chain';
 const devicesUrl = '/api/devices';
 const demoSensors = state.sensors;
 const demoEvents = state.historyEvents;
@@ -269,7 +270,39 @@ async function saveDevice(url, method, payload, button) {
 }
 
 let backendAlerts = [];
+let auditBlocksByAlert = null;
 const pendingAcknowledgments = new Set();
+
+async function readAuditChain() {
+  const response = await fetch(auditChainUrl, { cache: 'no-store' });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const chain = await response.json();
+  if (typeof chain.valid !== 'boolean' || !Array.isArray(chain.blocks)) {
+    throw new Error('Respuesta de auditoría inesperada');
+  }
+  return chain;
+}
+
+function applyAuditChain(result) {
+  const chain = result.status === 'fulfilled' ? result.value : null;
+  auditBlocksByAlert = chain && new Map(chain.blocks.map(block => [block.alertId, block]));
+  const status = document.getElementById('auditChainStatus');
+  let label = 'No disponible';
+  if (chain) label = chain.valid ? 'Verificada' : 'Alteración detectada';
+  setStatusText('auditChainStatus', `Integridad Blockchain: ${label}`);
+  status.classList.toggle('text-slate-400', !chain);
+  status.classList.toggle('text-emerald-300', chain?.valid === true);
+  status.classList.toggle('text-rose-300', chain?.valid === false);
+}
+
+async function copyAuditHash(hash) {
+  try {
+    await navigator.clipboard.writeText(hash);
+    showToast('Hash copiado.');
+  } catch {
+    window.prompt('Copia el hash completo del bloque.', hash);
+  }
+}
 
 function applyAlerts(alerts) {
   backendAlerts = alerts;
@@ -300,7 +333,20 @@ function renderAlerts() {
     item.querySelector('[data-alert-detail]').textContent = alert.message;
     item.querySelector('[data-alert-device]').textContent = `${alert.deviceId} · ${formatTimestamp(alert.timestamp)}`;
     item.querySelector('[data-alert-status]').textContent = alert.acknowledged ? 'Atendida' : 'Pendiente';
-    const button = item.querySelector('button');
+    const block = auditBlocksByAlert?.get(alert.id);
+    const blockLabel = item.querySelector('[data-audit-block]');
+    if (block) {
+      const hash = `0x${block.blockHash}`;
+      blockLabel.textContent = `Bloque #${block.blockIndex}`;
+      item.querySelector('[data-audit-hash]').textContent = `${hash.slice(0, 12)}…`;
+      const copyButton = item.querySelector('[data-copy-hash]');
+      copyButton.hidden = false;
+      copyButton.setAttribute('aria-label', `Copiar hash del bloque ${block.blockIndex}`);
+      copyButton.addEventListener('click', () => copyAuditHash(hash));
+    } else {
+      blockLabel.textContent = auditBlocksByAlert ? 'Sin bloque registrado' : 'Auditoría no disponible';
+    }
+    const button = item.querySelector('[data-acknowledge-alert]');
     button.hidden = alert.acknowledged;
     button.disabled = pendingAcknowledgments.has(alert.id);
     button.addEventListener('click', () => acknowledgeAlert(alert.id));
@@ -344,8 +390,10 @@ function refreshBackend(automatic = false) {
   if (!automatic) manualRefreshRequested = true;
   if (refreshInProgress) return refreshInProgress;
   const canApply = () => manualRefreshRequested || canRefreshLive();
-  refreshInProgress = Promise.allSettled([readRecords(metricsUrl), readRecords(alertsUrl), readRecords(devicesUrl)])
-    .then(([metrics, alerts, devices]) => {
+  refreshInProgress = Promise.allSettled([
+    readRecords(metricsUrl), readRecords(alertsUrl), readRecords(devicesUrl), readAuditChain()
+  ])
+    .then(([metrics, alerts, devices, audit]) => {
       const results = { metrics, alerts, devices };
       if (!canApply()) return results;
       if (metrics.status === 'fulfilled') {
@@ -359,6 +407,7 @@ function refreshBackend(automatic = false) {
         document.getElementById('deviceStatus').textContent = 'No se pudo consultar el catálogo de dispositivos.';
       }
       if (metrics.status === 'fulfilled' || devices.status === 'fulfilled') renderDeviceData();
+      applyAuditChain(audit);
       if (alerts.status === 'fulfilled') applyAlerts(alerts.value);
       else {
         renderAlerts();
@@ -409,6 +458,7 @@ function switchTab(tabId) {
   const target = document.getElementById(`view-${tabId}`);
   if (target) target.classList.remove('hidden');
   if (target?.querySelector('[data-reading-filters] form')) void loadReadingView(target);
+  if (tabId === 'us002') void refreshBackend();
 
   // Actualizar título superior
   document.getElementById('headerTitle').textContent = tabTitles[tabId] || 'Dashboard principal';

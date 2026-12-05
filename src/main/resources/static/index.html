@@ -467,6 +467,7 @@
     <section id="view-us002" class="view-section hidden space-y-5">
       <div class="glass-card rounded-2xl p-5 sm:p-6 space-y-3">
         <h2 class="text-lg sm:text-xl font-bold text-white">US-002 Alertas de anomalías</h2>
+        <p id="auditChainStatus" class="text-sm font-semibold text-slate-400" role="status">Integridad Blockchain: Consultando…</p>
         <p id="alertListStatus" class="text-sm text-slate-400" role="status">Consultando alertas…</p>
         <ul id="alertList" class="divide-y divide-slate-800"></ul>
         <template id="alertItemTemplate">
@@ -474,10 +475,17 @@
             <div>
               <p data-alert-detail class="text-sm font-semibold text-slate-200"></p>
               <p data-alert-device class="text-xs text-slate-400"></p>
+              <div class="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
+                <span data-audit-block></span>
+                <code data-audit-hash></code>
+                <button data-copy-hash hidden type="button" class="rounded px-1.5 py-1 font-semibold text-sky-300 hover:bg-slate-800">
+                  Copiar hash
+                </button>
+              </div>
             </div>
             <div class="flex items-center gap-3">
               <span data-alert-status class="text-xs font-semibold text-slate-300"></span>
-              <button type="button" class="rounded-lg bg-orange-600 px-3 py-2 text-xs font-bold text-white hover:bg-orange-500 disabled:opacity-50">
+              <button data-acknowledge-alert type="button" class="rounded-lg bg-orange-600 px-3 py-2 text-xs font-bold text-white hover:bg-orange-500 disabled:opacity-50">
                 Marcar atendida
               </button>
             </div>
