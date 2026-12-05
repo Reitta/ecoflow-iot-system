@@ -95,6 +95,14 @@ public class MetricService {
         return alertRepository.findAll();
     }
 
+    @Transactional
+    public Alert acknowledgeAlert(Long id) {
+        Alert alert = alertRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Alerta no encontrada"));
+        alert.setAcknowledged(true);
+        return alert;
+    }
+
     public List<Metric> getAllMetrics() {
         return metricRepository.findAll();
     }

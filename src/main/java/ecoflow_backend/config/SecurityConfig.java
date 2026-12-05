@@ -6,12 +6,14 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.authorization.AuthorizationManager;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -33,17 +35,19 @@ public class SecurityConfig {
             @Value("${ecoflow.metrics.api-key}") String metricsApiKey
     ) throws Exception {
         byte[] expectedKey = metricsApiKey.getBytes(StandardCharsets.UTF_8);
+        AuthorizationManager<RequestAuthorizationContext> apiKeyAccess = (authentication, context) -> {
+            String suppliedKey = context.getRequest().getHeader(API_KEY_HEADER);
+            return new AuthorizationDecision(!metricsApiKey.isBlank() && suppliedKey != null
+                    && MessageDigest.isEqual(expectedKey, suppliedKey.getBytes(StandardCharsets.UTF_8)));
+        };
         http
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
                 .csrf(csrf -> csrf.disable())
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(
                         new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.POST, "/api/metrics").access((authentication, context) -> {
-                            String suppliedKey = context.getRequest().getHeader(API_KEY_HEADER);
-                            return new AuthorizationDecision(!metricsApiKey.isBlank() && suppliedKey != null
-                                    && MessageDigest.isEqual(expectedKey, suppliedKey.getBytes(StandardCharsets.UTF_8)));
-                        })
+                        .requestMatchers(HttpMethod.POST, "/api/metrics").access(apiKeyAccess)
+                        .requestMatchers(HttpMethod.PATCH, "/api/alerts/{id}/acknowledge").access(apiKeyAccess)
                         .anyRequest().permitAll()
                 );
 
@@ -56,7 +60,7 @@ public class SecurityConfig {
     ) {
         CorsConfiguration configuration = new CorsConfiguration();
         configuration.setAllowedOrigins(allowedOrigins);
-        configuration.setAllowedMethods(List.of("GET", "POST"));
+        configuration.setAllowedMethods(List.of("GET", "POST", "PATCH"));
         configuration.setAllowedHeaders(List.of("Content-Type", API_KEY_HEADER));
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

@@ -33,6 +33,9 @@ public class Alert {
     @Column(name = "timestamp", nullable = false)
     private LocalDateTime timestamp;
 
+    @Column(nullable = false, columnDefinition = "boolean default false")
+    private boolean acknowledged;
+
     public Alert(String deviceId, Double measuredPower, Double thresholdPower, String message, LocalDateTime timestamp) {
         this.deviceId = deviceId;
         this.measuredPower = measuredPower;

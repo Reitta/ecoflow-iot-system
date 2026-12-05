@@ -34,7 +34,6 @@ const state = {
   powerFactor: 0.91,
   phaseL2L3: 12.5,
   anomaliesCount: 2,
-  activeAlertsCount: 3,
   sensors: [
     { id: 'SEN-001', circuit: 'Planta A', voltage: 220, current: 80, freq: 60, lastSeen: 'Ahora', status: 'Activo' },
     { id: 'SEN-002', circuit: 'Data Center', voltage: 218, current: 42, freq: 60, lastSeen: 'Hace 10 s', status: 'Revisar' },
@@ -111,19 +110,74 @@ function applyMetrics(metrics) {
   renderSensorsTable();
 }
 
+let backendAlerts = [];
+const pendingAcknowledgments = new Set();
+
 function applyAlerts(alerts) {
+  backendAlerts = alerts;
   const demoMode = !hasMetrics && alerts.length === 0;
   const events = demoMode ? demoEvents : alerts.map(alert => ({
     date: formatTimestamp(alert.timestamp),
     type: alert.message.startsWith('ALERTA: Bajo factor de potencia') ? 'Factor de potencia' : 'Sobredemanda',
     detail: alert.message,
-    resolution: '—'
+    resolution: alert.acknowledged ? 'Atendida' : 'Pendiente'
   }));
   state.historyEvents = [...localEvents, ...events];
-  document.getElementById('headerAlertCount').textContent = demoMode
-    ? `${state.activeAlertsCount} alertas activas`
-    : `${alerts.length} alertas registradas`;
+  const activeCount = alerts.filter(alert => !alert.acknowledged).length;
+  document.getElementById('headerAlertCount').textContent =
+    activeCount === 1 ? '1 alerta activa' : `${activeCount} alertas activas`;
+  document.getElementById('navAnomalyBadge').textContent = String(activeCount);
+  document.getElementById('alertListStatus').textContent = alerts.length ? '' : 'No hay alertas registradas.';
+  renderAlerts();
   renderHistoryTable();
+}
+
+function renderAlerts() {
+  const list = document.getElementById('alertList');
+  const template = document.getElementById('alertItemTemplate');
+  list.replaceChildren(...backendAlerts.map(alert => {
+    const item = template.content.cloneNode(true);
+    item.querySelector('[data-alert-detail]').textContent = alert.message;
+    item.querySelector('[data-alert-device]').textContent = `${alert.deviceId} · ${formatTimestamp(alert.timestamp)}`;
+    item.querySelector('[data-alert-status]').textContent = alert.acknowledged ? 'Atendida' : 'Pendiente';
+    const button = item.querySelector('button');
+    button.hidden = alert.acknowledged;
+    button.disabled = pendingAcknowledgments.has(alert.id);
+    button.addEventListener('click', () => acknowledgeAlert(alert.id));
+    return item;
+  }));
+}
+
+async function acknowledgeAlert(id) {
+  const key = document.getElementById('metricsApiKey').value.trim();
+  if (!key) {
+    showToast('Ingresa la clave API en Configuración.');
+    return;
+  }
+  if (pendingAcknowledgments.has(id)) return;
+  pendingAcknowledgments.add(id);
+  renderAlerts();
+
+  try {
+    const response = await fetch(`${alertsUrl}/${encodeURIComponent(id)}/acknowledge`, {
+      method: 'PATCH',
+      headers: { 'X-API-Key': key }
+    });
+    if (response.status === 401) {
+      showToast('Clave API incorrecta. Revísala en Configuración.');
+      return;
+    }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const updated = await response.json();
+    await refreshInProgress;
+    applyAlerts(backendAlerts.map(alert => alert.id === id ? updated : alert));
+    showToast('Alerta marcada como atendida.');
+  } catch {
+    showToast('No se pudo marcar la alerta como atendida.');
+  } finally {
+    pendingAcknowledgments.delete(id);
+    renderAlerts();
+  }
 }
 
 function refreshBackend() {
@@ -132,12 +186,13 @@ function refreshBackend() {
     .then(([metrics, alerts]) => {
       if (metrics.status === 'fulfilled') applyMetrics(metrics.value);
       if (alerts.status === 'fulfilled') applyAlerts(alerts.value);
+      else document.getElementById('alertListStatus').textContent = 'No se pudieron consultar las alertas.';
       const connected = metrics.status === 'fulfilled' && alerts.status === 'fulfilled';
       const hasRecords = hasMetrics || (alerts.status === 'fulfilled' && alerts.value.length > 0);
       const badge = document.getElementById('backendStatusBadge');
       const label = connected
         ? (hasRecords ? 'Backend conectado' : 'Sin registros · simulación')
-        : (hasRecords || state.historyEvents.some(event => event.resolution === '—')
+        : (hasRecords || backendAlerts.length > 0
           ? 'Conexión parcial · últimos datos'
           : 'Simulación local');
       badge.lastChild.textContent = ` ${label}`;
@@ -529,7 +584,6 @@ function submitIntervention() {
 
   state.phaseL2L3 = 2.8;
   state.anomaliesCount = 0;
-  state.activeAlertsCount = 1;
 
   // Actualizar tarjetas US-002
   const valEl = document.getElementById('phase-l2l3');
@@ -543,8 +597,6 @@ function submitIntervention() {
 
   // Actualizar KPIs globales
   document.getElementById('dash-kpi-anomalies').textContent = '0';
-  document.getElementById('navAnomalyBadge').textContent = '0';
-  document.getElementById('headerAlertCount').textContent = '1 alerta activa';
 
   // Agregar al histórico
   const now = new Date();
@@ -565,7 +617,6 @@ function submitIntervention() {
 function simulatePhaseSpike() {
   state.phaseL2L3 = 13.4;
   state.anomaliesCount = 2;
-  state.activeAlertsCount = 3;
 
   const valEl = document.getElementById('phase-l2l3');
   valEl.textContent = '13.4%';
@@ -577,8 +628,6 @@ function simulatePhaseSpike() {
   document.getElementById('phase-l2l3-card').className = 'rounded-2xl p-5 bg-amber-950/15 border border-amber-500/45';
 
   document.getElementById('dash-kpi-anomalies').textContent = '2';
-  document.getElementById('navAnomalyBadge').textContent = '2';
-  document.getElementById('headerAlertCount').textContent = '3 alertas activas';
   showToast('Alerta US-002: Desequilibrio L2-L3 en 13.4%');
 }
 
