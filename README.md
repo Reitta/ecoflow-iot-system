@@ -1,6 +1,6 @@
 # EcoFlow Backend
 
-API REST para registrar telemetría eléctrica de dispositivos IoT, consultar consumo por sensor y detectar sobrecargas y bajo factor de potencia. Usa Java 21, Spring Boot, Spring Data JPA y PostgreSQL.
+API REST para registrar telemetría eléctrica de dispositivos IoT, consultar consumo por sensor y detectar sobrecargas y bajo factor de potencia. Usa Java 25, Spring Boot, Spring Data JPA y PostgreSQL.
 
 ## Arquitectura
 
@@ -23,7 +23,7 @@ API REST para registrar telemetría eléctrica de dispositivos IoT, consultar co
 
 ## Ejecución local
 
-1. Instala un JDK 21 y ten PostgreSQL en ejecución. Desde la raíz del proyecto, crea la base local con un rol que pueda crear bases de datos. Este comando usa el rol `postgres` y solicita su contraseña.
+1. Instala un JDK 25 y ten PostgreSQL en ejecución. En IntelliJ IDEA, usa el JDK 25 para el proyecto, la importación de Maven y Maven Runner. Selecciona Maven Wrapper y recarga el proyecto Maven para importar el procesador de Lombok desde el POM. Desde la raíz del proyecto, crea la base local con un rol que pueda crear bases de datos. Este comando usa el rol `postgres` y solicita su contraseña.
 
    ```bash
    psql -h localhost -p 5432 -U postgres -d postgres -c "CREATE DATABASE ecoflow_db;"
