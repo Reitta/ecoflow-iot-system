@@ -325,7 +325,7 @@ function refreshBackend() {
           ? 'Conexión parcial · últimos datos'
           : 'Simulación local');
       badge.lastChild.textContent = ` ${label}`;
-      return { metrics, alerts, devices };
+      return refreshCostSummary().then(() => ({ metrics, alerts, devices }));
     })
     .finally(() => { refreshInProgress = null; });
   return refreshInProgress;
@@ -762,17 +762,53 @@ function simulatePhaseSpike() {
   showToast('Alerta US-002: Desequilibrio L2-L3 en 13.4%');
 }
 
-// US-006 Costos
-function recalculateCosts(kwReduced) {
-  const kw = Number(kwReduced);
-  document.getElementById('peakReductionLabel').textContent = `${kw} kW`;
-  const savings = kw * 50; // S/ 50 por kW recortado en hora punta
-  const basePenalty = 5248.50;
-  const newPenalty = Math.max(0, basePenalty - savings);
+const soles = new Intl.NumberFormat('es-PE', { style: 'currency', currency: 'PEN' });
+const energy = new Intl.NumberFormat('es-PE', { maximumFractionDigits: 4 });
+let costRequest;
+let costScope;
+let costSummary;
 
-  document.getElementById('cost-with').textContent = `S/ ${newPenalty.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  document.getElementById('cost-savings').textContent = `S/ ${savings.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  document.getElementById('dash-kpi-savings').textContent = `S/ ${savings.toLocaleString('es-PE')}`;
+function renderCostSummary(summary, message) {
+  costSummary = summary?.hasIntervals ? summary : null;
+  document.getElementById('cost-status').textContent = message;
+  document.getElementById('cost-consumption').textContent = costSummary ? `${energy.format(costSummary.totalKwh)} kWh` : '—';
+  document.getElementById('cost-base').textContent = costSummary ? soles.format(costSummary.baseCostPen) : '—';
+  document.getElementById('cost-penalty').textContent = costSummary ? soles.format(costSummary.lowPowerFactorPenaltyPen) : '—';
+  const savings = costSummary ? soles.format(costSummary.potentialSavingsPen) : '—';
+  document.getElementById('cost-savings').textContent = savings;
+  document.getElementById('dash-kpi-savings').textContent = savings;
+}
+
+async function refreshCostSummary() {
+  const deviceId = document.getElementById('dashboardDevice').value;
+  const sector = document.getElementById('dashboardSector').value;
+  const params = new URLSearchParams();
+  if (deviceId) params.set('deviceId', deviceId);
+  if (sector) params.set('sector', sector);
+  const scope = params.toString();
+  costRequest?.abort();
+  const request = new AbortController();
+  costRequest = request;
+  if (scope !== costScope) {
+    costScope = scope;
+    renderCostSummary(null, 'Consultando costos…');
+  }
+  document.getElementById('cost-scope').textContent =
+    [sector, deviceId].filter(Boolean).join(' · ') || 'Todos los dispositivos';
+
+  try {
+    const response = await fetch(`/api/costs/summary?${scope}`, { cache: 'no-store', signal: request.signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const summary = await response.json();
+    if (request.signal.aborted) return;
+    const message = summary.hasIntervals
+      ? 'Totales del historial disponible.'
+      : summary.metricCount ? 'Se necesitan dos lecturas en instantes distintos del mismo dispositivo.'
+        : 'No hay lecturas para los filtros seleccionados.';
+    renderCostSummary(summary, message);
+  } catch {
+    if (!request.signal.aborted) renderCostSummary(null, 'No se pudo consultar el resumen de costos.');
+  }
 }
 
 function updateRecCounter() {
@@ -861,7 +897,7 @@ function downloadReport(format) {
         cargaActivaKw: state.currentLoadKw,
         limiteContratadoKw: state.contractLimitKw,
         factorPotencia: state.powerFactor,
-        ahorroMensualSoles: 4000
+        ahorroEstimadoSoles: costSummary?.potentialSavingsPen ?? null
       },
       sensores: state.sensors,
       eventos: state.historyEvents
@@ -918,8 +954,12 @@ function showToast(msg) {
 window.addEventListener('DOMContentLoaded', () => {
   window.lucide?.createIcons();
   if (window.Chart) initCharts();
-  document.getElementById('dashboardSector').addEventListener('change', renderDeviceData);
-  document.getElementById('dashboardDevice').addEventListener('change', renderDeviceData);
+  for (const id of ['dashboardSector', 'dashboardDevice']) {
+    document.getElementById(id).addEventListener('change', () => {
+      renderDeviceData();
+      void refreshCostSummary();
+    });
+  }
   document.getElementById('deviceForm').addEventListener('submit', async event => {
     event.preventDefault();
     const form = event.currentTarget;

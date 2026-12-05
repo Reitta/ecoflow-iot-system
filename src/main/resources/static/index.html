@@ -244,8 +244,8 @@
             <span>Ahorro estimado</span>
             <i data-lucide="piggy-bank" class="w-4 h-4 text-emerald-400"></i>
           </div>
-          <div id="dash-kpi-savings" class="text-2xl sm:text-3xl font-extrabold text-white font-mono mt-2">S/ 4,000</div>
-          <div class="text-xs font-semibold text-emerald-400 mt-1.5">US-006 prevención</div>
+          <div id="dash-kpi-savings" class="text-2xl sm:text-3xl font-extrabold text-white font-mono mt-2">—</div>
+          <div class="text-xs font-semibold text-emerald-400 mt-1.5">Corrección del factor a 0,95</div>
         </div>
 
         <!-- KPI 5 -->
@@ -542,33 +542,30 @@
           <div>
             <h2 class="text-lg sm:text-xl font-bold text-white">US-006 Prevención de Costos Energéticos</h2>
             <p class="text-xs sm:text-sm text-slate-400 mt-0.5">
-              Calcula penalidades proyectadas y ahorro potencial para la realidad operativa en Perú (Horas Punta 18:00 - 23:00).
+              Estimación para el historial de los dispositivos seleccionados en el Dashboard.
             </p>
+            <p id="cost-scope" class="text-xs text-slate-300 mt-2">Todos los dispositivos</p>
           </div>
 
           <div class="divide-y divide-slate-800/90 border-y border-slate-800/90">
             <div class="py-4 flex items-center justify-between gap-4">
-              <span class="text-xs sm:text-sm text-slate-300">Penalidad proyectada sin EcoFlow</span>
-              <span id="cost-without" class="text-base sm:text-lg font-extrabold text-rose-400 font-mono">S/ 5,248.50</span>
+              <span class="text-xs sm:text-sm text-slate-300">Consumo total</span>
+              <span id="cost-consumption" class="text-base sm:text-lg font-extrabold text-white font-mono">—</span>
             </div>
             <div class="py-4 flex items-center justify-between gap-4">
-              <span class="text-xs sm:text-sm text-slate-300">Penalidad proyectada con EcoFlow</span>
-              <span id="cost-with" class="text-base sm:text-lg font-extrabold text-amber-400 font-mono">S/ 1,248.50</span>
+              <span class="text-xs sm:text-sm text-slate-300">Costo base estimado</span>
+              <span id="cost-base" class="text-base sm:text-lg font-extrabold text-white font-mono">—</span>
             </div>
             <div class="py-4 flex items-center justify-between gap-4">
-              <span class="text-xs sm:text-sm font-semibold text-white">Ahorro estimado mensual</span>
-              <span id="cost-savings" class="text-lg sm:text-xl font-extrabold text-emerald-400 font-mono">S/ 4,000.00</span>
+              <span class="text-xs sm:text-sm text-slate-300">Sobrecosto estimado por factor inferior a 0,90</span>
+              <span id="cost-penalty" class="text-base sm:text-lg font-extrabold text-amber-400 font-mono">—</span>
+            </div>
+            <div class="py-4 flex items-center justify-between gap-4">
+              <span class="text-xs sm:text-sm font-semibold text-white">Ahorro potencial al corregir a 0,95</span>
+              <span id="cost-savings" class="text-lg sm:text-xl font-extrabold text-emerald-400 font-mono">—</span>
             </div>
           </div>
-
-          <!-- Simulador de reducción en hora punta -->
-          <div class="rounded-xl p-4 bg-slate-900/75 border border-slate-800 space-y-2">
-            <div class="flex items-center justify-between text-xs">
-              <span class="text-slate-300 font-medium">Simulador de recorte en Hora Punta (kW optimizados)</span>
-              <span id="peakReductionLabel" class="font-mono font-bold text-emerald-400">80 kW</span>
-            </div>
-            <input type="range" min="20" max="150" value="80" oninput="recalculateCosts(this.value)" class="w-full accent-emerald-400 cursor-pointer" />
-          </div>
+          <p id="cost-status" role="status" class="text-xs text-slate-400">Consultando costos…</p>
         </div>
 
         <!-- Card Derecha: Recomendaciones accionables -->
