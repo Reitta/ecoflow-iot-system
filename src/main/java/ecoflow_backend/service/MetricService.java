@@ -2,6 +2,8 @@ package ecoflow_backend.service;
 
 import ecoflow_backend.dto.DeviceSummaryDTO;
 import ecoflow_backend.dto.MetricChartsDTO;
+import ecoflow_backend.dto.MetricHistoryFilter;
+import ecoflow_backend.dto.MetricHistoryReading;
 import ecoflow_backend.model.Alert;
 import ecoflow_backend.model.Metric;
 import ecoflow_backend.repository.AlertRepository;
@@ -11,6 +13,7 @@ import org.springframework.data.domain.Limit;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Duration;
@@ -108,6 +111,16 @@ public class MetricService {
 
     public List<Metric> getAllMetrics() {
         return metricRepository.findAll();
+    }
+
+    public List<MetricHistoryReading> getHistory(MetricHistoryFilter filter) {
+        if (filter.from() != null && filter.to() != null && filter.from().isAfter(filter.to())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Desde debe ser anterior o igual a Hasta");
+        }
+        return metricRepository.findHistory(
+                StringUtils.hasText(filter.deviceId()) ? filter.deviceId() : null,
+                StringUtils.hasText(filter.sector()) ? filter.sector() : null,
+                filter.from(), filter.to(), powerThresholdWatts, LOW_POWER_FACTOR_THRESHOLD);
     }
 
     @Transactional(readOnly = true)

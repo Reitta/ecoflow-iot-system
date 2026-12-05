@@ -662,10 +662,32 @@
     <!-- VISTA 7: HISTÓRICO DE EVENTOS CRÍTICOS                                -->
     <!-- ===================================================================== -->
     <section id="view-historico" class="view-section hidden space-y-5">
+      <div class="glass-card rounded-2xl p-5 space-y-4">
+        <h2 class="text-lg font-bold text-white">Histórico de mediciones</h2>
+        <div data-reading-filters></div>
+        <p data-reading-status role="status" class="text-sm text-slate-300"></p>
+        <div class="overflow-x-auto rounded-xl border border-slate-800">
+          <table class="w-full text-left text-sm">
+            <thead class="bg-slate-900 text-slate-300">
+              <tr>
+                <th scope="col" class="px-4 py-3">Fecha</th>
+                <th scope="col" class="px-4 py-3">Dispositivo</th>
+                <th scope="col" class="px-4 py-3">Sector</th>
+                <th scope="col" class="px-4 py-3">Voltaje (V)</th>
+                <th scope="col" class="px-4 py-3">Corriente (A)</th>
+                <th scope="col" class="px-4 py-3">Potencia (W)</th>
+                <th scope="col" class="px-4 py-3">Factor de potencia</th>
+                <th scope="col" class="px-4 py-3">Estado</th>
+              </tr>
+            </thead>
+            <tbody id="metricHistoryRows" class="divide-y divide-slate-800 text-slate-200"></tbody>
+          </table>
+        </div>
+      </div>
       <div class="glass-card rounded-2xl p-5 sm:p-6 space-y-5">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 class="text-lg sm:text-xl font-bold text-white">Histórico de eventos críticos</h2>
+            <h2 class="text-lg sm:text-xl font-bold text-white">Bitácora de eventos</h2>
             <p class="text-xs sm:text-sm text-slate-400 mt-0.5">
               Registro de eventos para análisis y auditoría energética.
             </p>
@@ -703,42 +725,59 @@
     <!-- VISTA 8: REPORTES & AUDITORÍA ISO 50001                               -->
     <!-- ===================================================================== -->
     <section id="view-reportes" class="view-section hidden space-y-5">
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
-        <div class="glass-card rounded-2xl p-6 flex flex-col justify-between space-y-4">
-          <div>
-            <span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">ISO 50001:2018</span>
-            <h2 class="text-lg font-bold text-white mt-3">Reporte Mensual de Eficiencia Energética</h2>
-            <p class="text-xs sm:text-sm text-slate-400 mt-1">
-              Consolida demanda máxima, factor de potencia promedio, penalidades evitadas en soles (S/) y bitácora de anomalías de fase.
-            </p>
+      <div class="glass-card rounded-2xl p-5 space-y-4">
+        <h2 class="text-lg font-bold text-white">Resumen ejecutivo del periodo</h2>
+        <div data-reading-filters></div>
+        <p data-reading-status role="status" class="text-sm text-slate-300"></p>
+        <dl class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div class="rounded-xl bg-slate-900 p-4">
+            <dt class="text-sm text-slate-300">Lecturas</dt>
+            <dd id="reportCount" class="text-lg font-bold text-white">—</dd>
           </div>
-          <div class="pt-2 flex flex-wrap gap-2.5">
-            <button onclick="downloadReport('csv')" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition cursor-pointer">
-              <i data-lucide="download" class="w-4 h-4"></i> Descargar CSV Auditoría
-            </button>
-            <button onclick="downloadReport('json')" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition cursor-pointer">
-              <i data-lucide="file-code" class="w-4 h-4 text-emerald-400"></i> Exportar JSON API
-            </button>
+          <div class="rounded-xl bg-slate-900 p-4">
+            <dt class="text-sm text-slate-300">Dispositivos</dt>
+            <dd id="reportDevices" class="text-lg font-bold text-white">—</dd>
           </div>
-        </div>
-
-        <div class="glass-card rounded-2xl p-6 flex flex-col justify-between space-y-4">
-          <div>
-            <span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-sky-500/15 text-sky-400 border border-sky-500/30">Trazabilidad Inmutable</span>
-            <h2 class="text-lg font-bold text-white mt-3">Certificado de Huella y Cumplimiento</h2>
-            <p class="text-xs sm:text-sm text-slate-400 mt-1">
-              Hash de verificación generado a partir de las lecturas IoT de la Planta Lima para auditorías ambientales y regulatorias.
-            </p>
-            <div class="mt-3 p-3 rounded-xl bg-slate-950/90 border border-slate-800 font-mono text-[11px] text-emerald-400 break-all">
-              SHA-256: 8f94e2c1a7b04d9e3120c8b44f7a901e2b6c5d8a19f03e4b7c2d1a09f8e7d6c5
-            </div>
+          <div class="rounded-xl bg-slate-900 p-4">
+            <dt class="text-sm text-slate-300">Potencia máxima por lectura (W)</dt>
+            <dd id="reportPeak" class="text-lg font-bold text-white">—</dd>
           </div>
-          <div class="text-xs text-slate-400 flex items-center gap-2">
-            <i data-lucide="shield-check" class="w-4 h-4 text-emerald-400"></i> Última validación: Hoy · Planta Lima, Perú
+          <div class="rounded-xl bg-slate-900 p-4">
+            <dt class="text-sm text-slate-300">Factor de potencia promedio</dt>
+            <dd id="reportFactor" class="text-lg font-bold text-white">—</dd>
           </div>
-        </div>
+          <div class="rounded-xl bg-slate-900 p-4">
+            <dt class="text-sm text-slate-300">Lecturas con factor inferior a 0,9</dt>
+            <dd id="reportLowFactor" class="text-lg font-bold text-white">—</dd>
+          </div>
+        </dl>
+        <button id="exportReport" type="button" disabled
+                class="rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 disabled:opacity-50">
+          Exportar CSV
+        </button>
+        <p id="exportStatus" role="status" class="text-sm text-slate-300"></p>
       </div>
     </section>
+
+    <template id="readingFiltersTemplate">
+      <form class="flex flex-wrap items-end gap-3 text-sm text-slate-300">
+        <label>Desde
+          <input name="from" type="datetime-local" step="1" class="block rounded-lg bg-slate-950 border border-slate-700 p-2" />
+        </label>
+        <label>Hasta
+          <input name="to" type="datetime-local" step="1" class="block rounded-lg bg-slate-950 border border-slate-700 p-2" />
+        </label>
+        <label>Sector
+          <input name="sector" type="text" list="historySectors" placeholder="Todos" class="block rounded-lg bg-slate-950 border border-slate-700 p-2" />
+        </label>
+        <label>Dispositivo
+          <input name="deviceId" type="text" list="historyDevices" placeholder="Todos" class="block rounded-lg bg-slate-950 border border-slate-700 p-2" />
+        </label>
+        <button type="submit" class="rounded-lg bg-slate-800 border border-slate-700 px-4 py-2">Aplicar filtros</button>
+      </form>
+    </template>
+    <datalist id="historySectors"></datalist>
+    <datalist id="historyDevices"></datalist>
 
     <!-- ===================================================================== -->
     <!-- VISTA 9: SPRINT 1 — BACKLOG & CUMPLIMIENTO                            -->

@@ -56,7 +56,7 @@ const tabTitles = {
   us006: 'US-006 Costos',
   us008: 'US-008 Factor Potencia',
   historico: 'Histórico',
-  reportes: 'Reportes y Auditoría ISO 50001',
+  reportes: 'Reportes',
   sprint1: 'Sprint 1 — Cumplimiento',
   configuracion: 'Configuración del Sistema'
 };
@@ -120,6 +120,10 @@ function renderDeviceData() {
   const sectorSelect = document.getElementById('dashboardSector');
   const deviceSelect = document.getElementById('dashboardDevice');
   const sectors = [...new Set([...devices.values()].map(device => device.sector))].sort();
+  document.getElementById('historySectors').replaceChildren(...sectors.map(sector => new Option(sector, sector)));
+  document.getElementById('historyDevices').replaceChildren(
+    ...[...devices.keys()].sort().map(deviceId => new Option(deviceId, deviceId))
+  );
   replaceOptions(sectorSelect, sectors.map(sector => new Option(sector, sector)), 'Todos los sectores');
   const inSector = [...devices.values()].filter(device => !sectorSelect.value || device.sector === sectorSelect.value);
   replaceOptions(deviceSelect, inSector.map(device => {
@@ -404,6 +408,7 @@ function switchTab(tabId) {
   });
   const target = document.getElementById(`view-${tabId}`);
   if (target) target.classList.remove('hidden');
+  if (target?.querySelector('[data-reading-filters] form')) void loadReadingView(target);
 
   // Actualizar título superior
   document.getElementById('headerTitle').textContent = tabTitles[tabId] || 'Dashboard principal';
@@ -925,41 +930,112 @@ function renderHistoryTable() {
   `).join('');
 }
 
-// Exportar Reportes
-function downloadReport(format) {
-  let content = '';
-  let mime = 'text/plain';
-  let filename = `ecoflow-reporte-lima.${format}`;
+const readingRequests = new WeakMap();
+const readingNumber = new Intl.NumberFormat('es-PE', { maximumFractionDigits: 4 });
+let reportFilters = null;
 
-  if (format === 'csv') {
-    const csvCell = value => `"${String(value).replace(/^[=+\-@\t\r\n]/, "'$&").replaceAll('"', '""')}"`;
-    content = 'Fecha,Tipo,Detalle,Resolucion\n' + state.historyEvents
-      .map(event => [event.date, event.type, event.detail, event.resolution].map(csvCell).join(',')).join('\n');
-    mime = 'text/csv;charset=utf-8;';
-  } else {
-    content = JSON.stringify({
-      planta: 'Planta Lima, Perú',
-      generado: new Date().toISOString(),
-      kpis: {
-        cargaActivaKw: state.currentLoadKw,
-        limiteContratadoKw: state.contractLimitKw,
-        factorPotencia: state.powerFactor,
-        ahorroEstimadoSoles: costSummary?.potentialSavingsPen ?? null
-      },
-      sensores: state.sensors,
-      eventos: state.historyEvents
-    }, null, 2);
-    mime = 'application/json';
+async function loadReadingView(view) {
+  readingRequests.get(view)?.abort();
+  const request = new AbortController();
+  readingRequests.set(view, request);
+
+  const filters = new URLSearchParams();
+  for (const [name, value] of new FormData(view.querySelector('form'))) {
+    if (value.trim()) filters.set(name, value.trim());
   }
 
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-  showToast(`Archivo ${filename} descargado`);
+  const status = view.querySelector('[data-reading-status]');
+  const isReport = view.id === 'view-reportes';
+  const render = isReport ? renderReportSummary : renderMetricHistory;
+  if (isReport) {
+    reportFilters = null;
+    document.getElementById('exportReport').disabled = true;
+    document.getElementById('exportStatus').textContent = '';
+  }
+  render([]);
+  if (filters.has('from') && filters.has('to')
+      && Date.parse(filters.get('from') + 'Z') > Date.parse(filters.get('to') + 'Z')) {
+    status.textContent = 'Desde debe ser anterior o igual a Hasta.';
+    return;
+  }
+
+  status.textContent = 'Consultando mediciones…';
+  try {
+    const response = await fetch('/api/metrics/history?' + filters, {
+      cache: 'no-store', signal: request.signal
+    });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const readings = await response.json();
+    if (request.signal.aborted) return;
+    render(readings);
+    status.textContent = readings.length
+      ? readingNumber.format(readings.length) + ' lecturas en la selección.'
+      : 'No hay lecturas para la selección.';
+    if (isReport) {
+      reportFilters = filters;
+      document.getElementById('exportReport').disabled = false;
+    }
+  } catch (error) {
+    if (!request.signal.aborted) status.textContent = 'No se pudieron consultar las mediciones. Vuelve a aplicar los filtros.';
+  }
+}
+
+function renderMetricHistory(readings) {
+  document.getElementById('metricHistoryRows').innerHTML = readings.map(reading => {
+    const cells = [
+      formatTimestamp(reading.timestamp, 19), reading.deviceId, reading.sector,
+      ...[reading.voltage, reading.current, reading.power, reading.powerFactor]
+        .map(value => value == null ? '—' : readingNumber.format(value)),
+      reading.status
+    ];
+    return '<tr>' + cells.map(value => '<td class="px-4 py-3">' + escapeHtml(value) + '</td>').join('') + '</tr>';
+  }).join('');
+}
+
+function renderReportSummary(readings) {
+  const devices = new Set();
+  let peak = 0;
+  let factorSum = 0;
+  let factorCount = 0;
+  let lowFactorCount = 0;
+  for (const reading of readings) {
+    devices.add(reading.deviceId);
+    peak = Math.max(peak, reading.power);
+    if (reading.powerFactor != null) {
+      factorSum += reading.powerFactor;
+      factorCount++;
+      if (reading.powerFactor < 0.9) lowFactorCount++;
+    }
+  }
+  setStatusText('reportCount', readingNumber.format(readings.length));
+  setStatusText('reportDevices', readingNumber.format(devices.size));
+  setStatusText('reportPeak', readings.length ? readingNumber.format(peak) : '—');
+  setStatusText('reportFactor', factorCount ? readingNumber.format(factorSum / factorCount) : '—');
+  setStatusText('reportLowFactor', factorCount ? readingNumber.format(lowFactorCount) : '—');
+}
+
+async function downloadReport(event) {
+  if (!reportFilters) return;
+  const filters = reportFilters;
+  const button = event.currentTarget;
+  const status = document.getElementById('exportStatus');
+  button.disabled = true;
+  status.textContent = 'Preparando CSV…';
+  try {
+    const response = await fetch('/api/reports/export.csv?' + filters, { cache: 'no-store' });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'ecoflow-metricas.csv';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (reportFilters === filters) status.textContent = 'Descarga iniciada.';
+  } catch (error) {
+    if (reportFilters === filters) status.textContent = 'No se pudo descargar el CSV.';
+  } finally {
+    if (reportFilters === filters) button.disabled = false;
+  }
 }
 
 // Probar conexión real al Backend Spring Boot
@@ -1004,6 +1080,15 @@ function showToast(msg) {
 
 // Inicialización al cargar
 window.addEventListener('DOMContentLoaded', () => {
+  const filterTemplate = document.getElementById('readingFiltersTemplate');
+  for (const container of document.querySelectorAll('[data-reading-filters]')) {
+    container.append(filterTemplate.content.cloneNode(true));
+    container.querySelector('form').addEventListener('submit', event => {
+      event.preventDefault();
+      void loadReadingView(container.closest('.view-section'));
+    });
+  }
+  document.getElementById('exportReport').addEventListener('click', downloadReport);
   window.lucide?.createIcons();
   if (window.Chart) initCharts();
   for (const id of ['dashboardSector', 'dashboardDevice']) {

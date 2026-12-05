@@ -2,6 +2,7 @@ package ecoflow_backend.repository;
 
 import ecoflow_backend.dto.MetricChartsDTO.Reading;
 import ecoflow_backend.dto.MetricChartsDTO.SectorPower;
+import ecoflow_backend.dto.MetricHistoryReading;
 import ecoflow_backend.model.Metric;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -14,6 +15,32 @@ import java.util.List;
 
 @Repository
 public interface MetricRepository extends JpaRepository<Metric, Long> {
+    @Query("""
+            select new ecoflow_backend.dto.MetricHistoryReading(
+                m.timestamp, m.deviceId, coalesce(d.sector, 'Sin sector'),
+                m.voltage, m.current, m.power, m.powerFactor,
+                case
+                    when m.power > :powerThreshold and m.powerFactor < :factorThreshold
+                        then 'Sobrecarga y bajo factor de potencia'
+                    when m.power > :powerThreshold then 'Sobrecarga'
+                    when m.powerFactor < :factorThreshold then 'Bajo factor de potencia'
+                    when m.powerFactor is null then 'Factor de potencia sin dato'
+                    else 'Normal'
+                end)
+            from Metric m left join Device d on d.deviceId = m.deviceId
+            where (:deviceId is null or m.deviceId = :deviceId)
+              and (:sector is null or coalesce(d.sector, 'Sin sector') = :sector)
+              and (cast(:fromTime as LocalDateTime) is null or m.timestamp >= :fromTime)
+              and (cast(:toTime as LocalDateTime) is null or m.timestamp <= :toTime)
+            order by m.timestamp desc, m.id desc
+            """)
+    List<MetricHistoryReading> findHistory(@Param("deviceId") String deviceId,
+                                          @Param("sector") String sector,
+                                          @Param("fromTime") LocalDateTime from,
+                                          @Param("toTime") LocalDateTime to,
+                                          @Param("powerThreshold") double powerThreshold,
+                                          @Param("factorThreshold") double factorThreshold);
+
     @Query("""
             select m from Metric m left join Device d on d.deviceId = m.deviceId
             where (:deviceId is null or m.deviceId = :deviceId)

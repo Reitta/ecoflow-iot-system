@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,6 +36,69 @@ class MetricControllerIntegrationTest {
 
     @Autowired
     private DeviceRepository deviceRepository;
+
+    @Test
+    @Transactional
+    void historyFiltersBySectorDeviceAndInclusiveTimeBounds() throws Exception {
+        String deviceId = "HISTORY-01";
+        deviceRepository.save(new Device(deviceId, deviceId, "Histórico", true));
+        deviceRepository.save(new Device("HISTORY-02", "Otro dispositivo", "Histórico", true));
+        deviceRepository.save(new Device("HISTORY-03", "Otro sector", "Externo", true));
+        LocalDateTime from = LocalDateTime.parse("2026-10-20T08:00:00");
+        LocalDateTime to = from.plusHours(1);
+        metricRepository.save(new Metric(deviceId, 220, 5, 1100, from.minusSeconds(1)));
+        metricRepository.save(new Metric(null, deviceId, 220, 5, 990, 0.9, from));
+        metricRepository.save(new Metric(null, deviceId, 220, 5, 880, 0.8, to));
+        metricRepository.save(new Metric(deviceId, 220, 5, 1100, to.plusSeconds(1)));
+        metricRepository.save(new Metric("HISTORY-02", 220, 5, 1100, from));
+        metricRepository.save(new Metric("HISTORY-03", 220, 5, 1100, from));
+
+        mockMvc.perform(get("/api/metrics/history").param("sector", "Histórico")
+                        .param("deviceId", deviceId).param("from", from.toString()).param("to", to.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].sector").value("Histórico"))
+                .andExpect(jsonPath("$[0].timestamp").value("2026-10-20T09:00:00"))
+                .andExpect(jsonPath("$[0].status").value("Bajo factor de potencia"))
+                .andExpect(jsonPath("$[1].status").value("Normal"));
+
+        mockMvc.perform(get("/api/metrics/history").param("sector", "Histórico").param("to", from.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3));
+
+        mockMvc.perform(get("/api/metrics/history").param("deviceId", deviceId).param("from", to.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2));
+
+        mockMvc.perform(get("/api/metrics/history").param("from", to.toString()).param("to", from.toString()))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/metrics/history").param("from", "fecha-invalida"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @Transactional
+    void csvExportIsPublicAndPreservesFilteredReadingsAndCsvEscaping() throws Exception {
+        String deviceId = "=CSV-01";
+        String sector = "Área, \"Línea 1\"";
+        deviceRepository.save(new Device(deviceId, deviceId, sector, true));
+        LocalDateTime timestamp = LocalDateTime.parse("2026-10-20T08:00:00");
+        metricRepository.save(new Metric(deviceId, 220, 5, 1100, timestamp));
+        metricRepository.save(new Metric(deviceId, 220, 5, 1100, timestamp.plusSeconds(1)));
+        String header = "fecha,dispositivo,sector,voltaje,corriente,potencia_w,factor_potencia,estado\r\n";
+
+        mockMvc.perform(get("/api/reports/export.csv").param("sector", sector).param("deviceId", deviceId)
+                        .param("from", timestamp.toString()).param("to", timestamp.toString()))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("text/csv;charset=UTF-8"))
+                .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"ecoflow-metricas.csv\""))
+                .andExpect(content().string(header + "2026-10-20T08:00:00,\"'=CSV-01\","
+                        + "\"Área, \"\"Línea 1\"\"\",220.0,5.0,1100.0,,\"Factor de potencia sin dato\"\r\n"));
+
+        mockMvc.perform(get("/api/reports/export.csv").param("deviceId", "CSV-INEXISTENTE"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(header));
+    }
 
     @Test
     @Transactional

@@ -2,6 +2,8 @@ package ecoflow_backend.controller;
 
 import ecoflow_backend.dto.DeviceSummaryDTO;
 import ecoflow_backend.dto.MetricChartsDTO;
+import ecoflow_backend.dto.MetricHistoryFilter;
+import ecoflow_backend.dto.MetricHistoryReading;
 import ecoflow_backend.dto.MetricRequestDTO;
 import ecoflow_backend.model.Metric;
 import ecoflow_backend.service.MetricService;
@@ -63,6 +65,13 @@ public class MetricController {
     @GetMapping
     public ResponseEntity<List<Metric>> getAllMetrics() {
         return ResponseEntity.ok(metricService.getAllMetrics());
+    }
+
+    @Operation(summary = "Consultar el histórico de mediciones",
+            description = "Filtra por sector, dispositivo y límites inclusivos de fecha/hora local en formato ISO-8601.")
+    @GetMapping("/history")
+    public List<MetricHistoryReading> getHistory(@ModelAttribute MetricHistoryFilter filter) {
+        return metricService.getHistory(filter);
     }
 
     @Operation(
